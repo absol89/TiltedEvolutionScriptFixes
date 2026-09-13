@@ -93,7 +93,10 @@ declare namespace SkyrimTogetherTypes {
 
   type PartyLeftCallback = (inviterId: number) => void;
 
-  type PartyInviteReceivedCallback = (inviterId: number) => void;
+  type PartyInviteReceivedCallback = (
+    inviterId: number,
+    expiresInMs?: number,
+  ) => void;
 
   type TradeInviteCallback = (inviterId: number, expiryTick: number) => void;
   type TradeInviteExpiredCallback = (inviterId: number) => void;
