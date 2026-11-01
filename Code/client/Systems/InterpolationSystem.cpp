@@ -133,6 +133,31 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
     const auto finalZ = TiltedPhoques::Mod(rotA.z + deltaZ, float(TiltedPhoques::Pi * 2));
 
     apActor->SetRotation(finalX, finalY, finalZ);
+
+    auto* pProcess = apActor->currentProcess;
+    if (!pProcess || !pProcess->middleProcess)
+        return;
+
+    if (apActor->GetExtension()->IsRemotePlayer())
+    {
+        if (second.HasLookAt)
+        {
+            constexpr float cLookDistance = 500.f;
+            const float cPitch = second.LookDirection.x;
+            const float cYaw = second.LookDirection.y;
+
+            NiPoint3 target = apActor->GetLookingAtLocation();
+            target.x += std::cos(cPitch) * std::sin(cYaw) * cLookDistance;
+            target.y += std::cos(cPitch) * std::cos(cYaw) * cLookDistance;
+            target.z += std::sin(cPitch) * cLookDistance;
+
+            pProcess->SetHeadTrackTarget(apActor, target);
+        }
+        else
+        {
+            pProcess->middleProcess->lookAt = false;
+        }
+    }
 }
 
 void InterpolationSystem::AddPoint(InterpolationComponent& aInterpolationComponent, InterpolationComponent::TimePoint aPoint, const double aArrivalTime) noexcept
