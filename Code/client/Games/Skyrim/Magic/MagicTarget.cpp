@@ -178,11 +178,18 @@ bool TP_MAKE_THISCALL(HookAddTarget, MagicTarget, MagicTarget::AddTargetData& ar
 
     ActorExtension* pTargetActorEx = pTargetActor->GetExtension();
 
-    if (arData.pEffectItem->IsWerewolfEffect())
-        pTargetActorEx->GraphDescriptorHash = AnimationGraphDescriptor_WerewolfBehavior::m_key;
+    // A player's beast form respawns their copy on the other clients, so the descriptor can switch right away. An NPC
+    // keeps its humanoid graph until a script's SetRace swaps it, often seconds later (a boss's transform idle), and
+    // UpdateGraphDescriptorHash() switches it then. Switching it now would read and write the humanoid graph's
+    // variables with the beast's descriptor for that whole time, on every client.
+    if (pTargetActorEx->IsPlayer())
+    {
+        if (arData.pEffectItem->IsWerewolfEffect())
+            pTargetActorEx->GraphDescriptorHash = AnimationGraphDescriptor_WerewolfBehavior::m_key;
 
-    if (arData.pEffectItem->IsVampireLordEffect())
-        pTargetActorEx->GraphDescriptorHash = AnimationGraphDescriptor_VampireLordBehavior::m_key;
+        if (arData.pEffectItem->IsVampireLordEffect())
+            pTargetActorEx->GraphDescriptorHash = AnimationGraphDescriptor_VampireLordBehavior::m_key;
+    }
 
     if (arData.pEffectItem->IsDetectLifeEffect() && arData.pCaster)
     {

@@ -443,11 +443,15 @@ void MagicService::OnNotifyAddTarget(const NotifyAddTarget& acMessage) noexcept
     data.eCastingSource = MagicSystem::CastingSource::CASTING_SOURCE_COUNT;
     data.bDualCast = acMessage.IsDualCasting;
 
-    if (pEffect->IsWerewolfEffect())
-        pActor->GetExtension()->GraphDescriptorHash = AnimationGraphDescriptor_WerewolfBehavior::m_key;
+    // Only a player's descriptor switches with the effect, an NPC's switches when its race does (see HookAddTarget).
+    if (pActor->GetExtension()->IsPlayer())
+    {
+        if (pEffect->IsWerewolfEffect())
+            pActor->GetExtension()->GraphDescriptorHash = AnimationGraphDescriptor_WerewolfBehavior::m_key;
 
-    if (pEffect->IsVampireLordEffect())
-        pActor->GetExtension()->GraphDescriptorHash = AnimationGraphDescriptor_VampireLordBehavior::m_key;
+        if (pEffect->IsVampireLordEffect())
+            pActor->GetExtension()->GraphDescriptorHash = AnimationGraphDescriptor_VampireLordBehavior::m_key;
+    }
 
     // This hack is here because slow time seems to be twice as slow when cast by an npc
     if (pEffect->IsSlowEffect())
