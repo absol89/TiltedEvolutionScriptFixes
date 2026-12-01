@@ -12,14 +12,14 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-8 playtest
-This branch (`API-Together-1.8.7-8`, tag `v1.8.7-8`) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
+## v1.8.7-14 playtest
+This branch (`API-Together-1.8.7-14`, tag `v1.8.7-14`) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
 
 ### New features
 - **Proximity voice chat**: built in and relayed through the game server, so it needs no separate program or port. Uses Opus. Servers turn it on with `Voice:bVoip`. Players pick an input device and *Connect to voip* in Settings, and can set per-player volumes and a noise gate from the player list.
 - **Player-to-player trading**: invites, offers, ready-up countdown, crafted potions and enchanted items, and a trade invitation setting.
 - **Name tags and privacy**: name tags above players with on/party/off filters, "Known names" (players outside your party show as *Stranger*), floating chat lines above heads, and Swedish strings.
-- **Item drops** (upstream #913, draft): dropped items are synced as server-tracked references. Other players' crafted potions spawn from their recipe.
+- **Item drops** (upstream #913, draft by miredirex): dropped items are synced as server-tracked references. Other players' crafted potions spawn from their recipe.
 - **Mod animation sync and `/wave`** (upstream #879, DJLegends).
 
 ### New server settings
@@ -38,7 +38,7 @@ This branch (`API-Together-1.8.7-8`, tag `v1.8.7-8`) is a community playtest bui
 - Crash fixes: an activated object deleted before activation, a missing launched projectile, teleporting a remote actor into an unloaded exterior cell, and Papyrus natives that weren't ready at startup.
 - Summons no longer get death items. Unresolved spells and shouts aren't equipped. Remote actors don't look crouched with different behavior mods. Torso-less remote players get an invisible body. Beast form leave and the Riften North Gate guard scene are fixed.
 - Floating Subtitles can hook subtitles alongside Skyrim Together.
-- Server list announces over IPv4 only.
+- Server list announces over IPv4 only. If still v6 make an issue.
 
 ### Playtest-only diagnostics
 - mimalloc secure mode: heap corruption crashes with a log in `logs\mimalloc_errors.log` instead of freezing.
@@ -80,6 +80,10 @@ Have some experience in C++, and want to help advance the project faster? Contri
 
 ## License
 [![GNU GPLv3 Image](https://www.gnu.org/graphics/gplv3-127x51.png)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+
+<img width="1057" height="390" alt="image" src="https://github.com/user-attachments/assets/1ddbab2a-f6be-40ff-b4ec-b3d51ba698b3" />
+The original unmodified LICENCE file will be put in the root of packaged releases manually.
+THIRD_PARTY_NOTICES.txt can be found in /SkyrimTogetherReborn, and /UI/3rdpartylicences.txt
 
 TiltedEvolution is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
