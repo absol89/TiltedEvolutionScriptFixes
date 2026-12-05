@@ -1,5 +1,13 @@
 # Remote corpse synchronization
 
+The game kills an actor by performing its death actions (kActionDeath, kActionDeathWait,
+kActionRagdollInstant from BGSDefaultObjectManager) through ActorMediator::PerformAction.
+HookPerformAction drops every action of a remote actor that isn't replayed from its owner,
+so a remote NPC's copy used to be dead without its behavior graph ever leaving its living
+pose. Those three actions now always reach a remote NPC's graph (players excluded, not sent
+over the network), whichever path kills the copy: Kill() from the owner's death, a zero
+health sync, a late joiner loading the body, or a local killing blow.
+
 The remote component retains the canonical dead/alive state even without loaded 3D.
 Spawning and reconciliation defer NPC death until a high process, middle process,
 loaded node and ready animation graph are available. Zero-health broadcasts use the
