@@ -103,6 +103,7 @@ private:
     void ApplyLeveledNpcPick(Actor* apActor, const GameId& acPickId) const noexcept;
     void ProcessLeveledConforms() noexcept;
     void RunStandingBodyRepairs() noexcept;
+    void RunRemoteCorpseRagdolls() noexcept;
 
     void RunLocalUpdates() const noexcept;
     void RunRemoteUpdates() noexcept;
