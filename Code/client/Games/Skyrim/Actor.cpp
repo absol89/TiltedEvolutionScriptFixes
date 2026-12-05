@@ -1,5 +1,6 @@
 #include <Games/References.h>
 #include <cstring>
+#include <Systems/PartyDamageSystem.h>
 #include <Games/Skyrim/EquipManager.h>
 #include <AI/AIProcess.h>
 #include <Misc/MiddleProcess.h>
@@ -1111,6 +1112,9 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
 {
     if (apHitter)
         World::Get().GetRunner().Trigger(HitEvent(apHitter->formID, apThis->formID));
+
+    // Before the damage is applied or sent, so every client gets the same amount.
+    aDamage *= PartyDamageSystem::GetMultiplier(apHitter, apThis);
 
     float realDamage = GameplayFormulas::CalculateRealDamage(apThis, aDamage, aKillMove);
 
