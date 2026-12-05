@@ -373,6 +373,7 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     ApplyCachedWeaponDraws(acUpdateEvent);
     ProcessLeveledConforms();
     RunStandingBodyRepairs();
+    RunRemoteCorpseRagdolls();
     SpawnDiagnostics::Update();
 }
 
@@ -2037,6 +2038,68 @@ void CharacterService::RunStandingBodyRepairs() noexcept
     }
 
     s_bodiesToSkip = looked > cBodiesPerLook ? seen - 1 : 0;
+}
+
+// A backup for any creature, not only skeletons RunStandingBodyRepairs() can measure: every dead copy of a remote NPC
+// gets one RagdollInstant shortly after its loaded body is dead here, whichever way it died. Again once its body
+// reloads. A body that already lies in its ragdoll just settles.
+void CharacterService::RunRemoteCorpseRagdolls() noexcept
+{
+    constexpr auto cLookInterval = std::chrono::milliseconds(250);
+    constexpr auto cRagdollDelay = std::chrono::milliseconds(500);
+
+    struct Corpse
+    {
+        std::chrono::steady_clock::time_point DeadSince{};
+        bool IsRagdolled = false;
+    };
+    static TiltedPhoques::Map<uint32_t, Corpse> s_corpses;
+    static std::chrono::steady_clock::time_point s_nextLook{};
+
+    if (!m_transport.IsConnected())
+    {
+        s_corpses.clear();
+        return;
+    }
+
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow < s_nextLook)
+        return;
+    s_nextLook = cNow + cLookInterval;
+
+    UI* pUI = UI::Get();
+    if (pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu")))
+        return;
+
+    static BSFixedString s_ragdollEvent("RagdollInstant");
+
+    TiltedPhoques::Map<uint32_t, Corpse> seen;
+    for (const auto cEntity : m_world.view<FormIdComponent, RemoteComponent>(entt::exclude<WaitingFor3D>))
+    {
+        Actor* pActor = Cast<Actor>(TESForm::GetById(m_world.get<FormIdComponent>(cEntity).Id));
+        if (!pActor || pActor->GetExtension()->IsPlayer() || !pActor->IsDead() || pActor->IsDisabled() || !RemoteDeathSystem::CanKill(pActor))
+            continue;
+
+        // The leveled swap rebuilds the body, it gets its ragdoll once that's done.
+        if (m_pendingLeveledConforms.find(pActor->formID) != m_pendingLeveledConforms.end())
+            continue;
+
+        Corpse corpse{cNow, false};
+        if (const auto it = s_corpses.find(pActor->formID); it != s_corpses.end())
+            corpse = it->second;
+
+        if (!corpse.IsRagdolled && cNow - corpse.DeadSince >= cRagdollDelay)
+        {
+            corpse.IsRagdolled = true;
+            const bool cWasSent = pActor->SendAnimationEvent(&s_ragdollEvent);
+            spdlog::info("CorpseRagdoll: remote corpse {:X} ragdolled, event accepted: {}", pActor->formID, cWasSent);
+        }
+
+        seen[pActor->formID] = corpse;
+    }
+
+    // Bodies that unloaded, came back to life or left are dropped, so they get a fresh ragdoll next time.
+    s_corpses = std::move(seen);
 }
 
 void CharacterService::ProcessLeveledConforms() noexcept
