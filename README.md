@@ -12,8 +12,8 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-14 playtest
-This branch (`API-Together-1.8.7-14`, tag `v1.8.7-14`) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
+## v1.8.7-15 playtest
+This branch (`API-Together-1.8.7-15`, tag `v1.8.7-15`) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
 
 ### New features
 - **Proximity voice chat**: built in and relayed through the game server, so it needs no separate program or port. Uses Opus. Servers turn it on with `Voice:bVoip`. Players pick an input device and *Connect to voip* in Settings, and can set per-player volumes and a noise gate from the player list.
