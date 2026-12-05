@@ -11,6 +11,7 @@
 #include <Games/Animation/TESActionData.h>
 
 #include <Misc/BSFixedString.h>
+#include <DefaultObjectManager.h>
 
 #include <World.h>
 
@@ -21,6 +22,19 @@ static TPerformAction* RealPerformAction;
 thread_local bool g_forceAnimation = false;
 // Result of the last action the game performed while g_forceAnimation was set (-1: none).
 thread_local int g_forcedActionResult = -1;
+
+namespace
+{
+// The game kills an actor through these actions, they take its body from its dying pose into its ragdoll.
+bool IsDeathAction(const BGSAction* apAction) noexcept
+{
+    if (!apAction)
+        return false;
+
+    const auto& objects = DefaultObjectManager::Get();
+    return apAction == objects.actionDeath || apAction == objects.actionDeathWait || apAction == objects.actionRagdollInstant;
+}
+} // namespace
 
 uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apAction)
 {
@@ -64,6 +78,16 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         World::Get().GetRunner().Trigger(action);
 
         return res;
+    }
+
+    // A remote NPC's copy dies here: from Kill() when its owner has it dead, or from a local killing blow. Its death
+    // actions have to reach its behavior graph, or it is dead but stays kneeling or on its feet instead of falling.
+    // They're not sent, every client kills its own copy. Players keep their own death flow.
+    if (!pExtension->IsPlayer() && IsDeathAction(apAction->action))
+    {
+        const auto cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+        spdlog::info("Death action {:X} on remote NPC {:X}, accepted: {}", apAction->action->formID, pActor->formID, cResult);
+        return cResult;
     }
 
     return 0;
