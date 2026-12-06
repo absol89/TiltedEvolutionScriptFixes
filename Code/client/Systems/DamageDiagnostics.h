@@ -25,4 +25,13 @@ void OnSpellHitSent(Actor* apHittee, Actor* apCaster, const char* acpSpellName, 
 void OnSpellHitReceived(Actor* apCaster, const char* acpSpellName, uint32_t aEffectId, float aMagnitude, bool aApplied, float aHealthBefore, float aHealthAfter) noexcept;
 // A health delta from another client is applied to apActor.
 void OnHealthBroadcastReceived(uint32_t aServerId, float aDelta) noexcept;
+
+// Melee swings, logged with "[MeleeDiag]". A hit frame of apAttacker (the local player or an NPC this client runs) was
+// handled, and the game registered a hit on each of apHitTargets (form ids, once per hit) while doing so. Logs a swing
+// that hit nothing while someone stood in front of the attacker within reach, and a swing that hit the same target more
+// than once.
+void OnMeleeSwing(Actor* apAttacker, const uint32_t* apHitTargets, size_t aHitCount) noexcept;
+// The game registered a melee hit by apAttacker outside of its hit frame. If that attacker's last swing was logged as a
+// miss, this says the hit only came later, so the miss wasn't one.
+void OnMeleeHitOutsideSwing(Actor* apAttacker, Actor* apHittee) noexcept;
 } // namespace DamageDiagnostics

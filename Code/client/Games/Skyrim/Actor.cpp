@@ -1102,12 +1102,49 @@ static TProcessHitData* RealProcessHitData = nullptr;
 // The HitData the game is applying on this thread, for HookDamageActor().
 static thread_local void* s_pProcessedHitData = nullptr;
 
+// The local actor whose hit frame the game is handling on this thread, and the targets it hit meanwhile, for the melee
+// diagnostics (see HookHitFrameHandle()).
+static thread_local Actor* s_pSwingingActor = nullptr;
+static thread_local std::vector<uint32_t>* s_pSwingHitTargets = nullptr;
+
 void TP_MAKE_THISCALL(HookProcessHitData, Actor, void* apHitData)
 {
+    {
+        using namespace HitDataLayout;
+        Actor* pAggressor = Cast<Actor>(TESObjectREFR::GetByHandle(At<uint32_t>(apHitData, kAggressorHandle)));
+        if (s_pSwingingActor && pAggressor == s_pSwingingActor && s_pSwingHitTargets)
+            s_pSwingHitTargets->push_back(apThis->formID);
+        else if (pAggressor && pAggressor->GetExtension() && pAggressor->GetExtension()->IsLocal())
+            DamageDiagnostics::OnMeleeHitOutsideSwing(pAggressor, apThis);
+    }
+
     void* const pPrevious = s_pProcessedHitData;
     s_pProcessedHitData = apHitData;
     TiltedPhoques::ThisCall(RealProcessHitData, apThis, apHitData);
     s_pProcessedHitData = pPrevious;
+}
+
+// The game handles an actor's hit frame here, which is where it looks for what a melee swing hits. For the melee
+// diagnostics: logs a swing by the local player or an NPC run here that hits nothing with someone in front of it.
+TP_THIS_FUNCTION(THitFrameHandle, bool, void, Actor* apActor, const BSFixedString& acTag);
+static THitFrameHandle* RealHitFrameHandle = nullptr;
+
+bool TP_MAKE_THISCALL(HookHitFrameHandle, void, Actor* apActor, const BSFixedString& acTag)
+{
+    ActorExtension* pExtension = apActor ? apActor->GetExtension() : nullptr;
+    // A remote copy's swings are only replayed, its owner's client decides what they hit.
+    if (!pExtension || pExtension->IsRemote() || s_pSwingingActor)
+        return TiltedPhoques::ThisCall(RealHitFrameHandle, apThis, apActor, acTag);
+
+    std::vector<uint32_t> hitTargets;
+    s_pSwingingActor = apActor;
+    s_pSwingHitTargets = &hitTargets;
+    const bool cResult = TiltedPhoques::ThisCall(RealHitFrameHandle, apThis, apActor, acTag);
+    s_pSwingingActor = nullptr;
+    s_pSwingHitTargets = nullptr;
+
+    DamageDiagnostics::OnMeleeSwing(apActor, hitTargets.data(), hitTargets.size());
+    return cResult;
 }
 
 // Players have no detection AI, and a remote player's copy isn't allowed to detect the local player either (see
@@ -1703,6 +1740,10 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealSpawnActorInWorld = s_SpawnActorInWorld.Get();
         RealDamageActor = s_damageActor.Get();
         RealProcessHitData = s_processHitData.Get();
+
+        // HitFrameHandler::Handle, the second entry of its vtable.
+        POINTER_SKYRIMSE(void*, s_hitFrameHandlerVtbl, 208845);
+        RealHitFrameHandle = reinterpret_cast<THitFrameHandle*>(reinterpret_cast<void**>(s_hitFrameHandlerVtbl.Get())[1]);
         RealApplyActorEffect = s_applyActorEffect.Get();
         RealRegenAttributes = s_regenAttributes.Get();
         RealAddInventoryItem = s_addInventoryItem.Get();
@@ -1734,6 +1775,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealSpawnActorInWorld, HookSpawnActorInWorld);
         TP_HOOK(&RealDamageActor, HookDamageActor);
         TP_HOOK(&RealProcessHitData, HookProcessHitData);
+        TP_HOOK(&RealHitFrameHandle, HookHitFrameHandle);
         TP_HOOK(&RealApplyActorEffect, HookApplyActorEffect);
         TP_HOOK(&RealRegenAttributes, HookRegenAttributes);
         TP_HOOK(&RealAddInventoryItem, HookAddInventoryItem);

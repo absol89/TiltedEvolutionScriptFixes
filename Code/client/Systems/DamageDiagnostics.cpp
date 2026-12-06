@@ -7,6 +7,9 @@
 #include <PlayerCharacter.h>
 #include <Games/ActorExtension.h>
 #include <Forms/ActorValueInfo.h>
+#include <Components.h>
+#include <NetImmerse/NiNode.h>
+#include <AI/AIProcess.h>
 
 #include <algorithm>
 #include <cmath>
@@ -231,5 +234,166 @@ void OnHealthBroadcastReceived(uint32_t aServerId, float aDelta) noexcept
     const Record cRecord{s_nextId++, Clock::now(), 0, aServerId, aDelta};
     if (const auto cTwin = Track(s_broadcasts, cRecord))
         spdlog::warn("[DmgDiag] FLAG DUP_BROADCAST: health delta {:.1f} for server id {:X} arrived twice within {} ms", aDelta, aServerId, Ms(cRecord.Time - cTwin->Time));
+}
+namespace
+{
+// Who counts as standing in front of a swing: within this distance of the attacker (a bit more than the longest reach,
+// a werewolf's or a giant's) and this many degrees either side of where its body faces.
+constexpr float kSwingRadius = 350.f;
+constexpr float kSwingHalfAngle = 70.f;
+// A hit this long after a swing logged as a miss belongs to that swing.
+constexpr auto kLateHitWindow = std::chrono::milliseconds(1000);
+// The 3D of an actor further than this from its reference counts as out of place.
+constexpr float kOffset3DFlag = 30.f;
+
+struct MissedSwing
+{
+    uint64_t Id = 0;
+    Clock::time_point Time{};
+    uint32_t AttackerId = 0;
+};
+std::deque<MissedSwing> s_missedSwings;
+uint64_t s_nextSwingId = 1;
+
+struct SwingCandidate
+{
+    Actor* pActor = nullptr;
+    float Distance = 0.f;
+    float Angle = 0.f;
+    float HeightDiff = 0.f;
+};
+
+// Degrees between where apFrom's body faces and apTo, -180 to 180, positive to the right.
+float AngleTo(Actor* apFrom, Actor* apTo) noexcept
+{
+    constexpr float kRadToDeg = 57.2957795f;
+    const float cAngle = (std::atan2(apTo->position.x - apFrom->position.x, apTo->position.y - apFrom->position.y) - apFrom->rotation.z) * kRadToDeg;
+    return std::remainder(cAngle, 360.f);
+}
+
+// Where the actor's 3D and collision are compared to its reference, which is what the game aims the swing with.
+std::string DescribeBody(Actor* apActor)
+{
+    NiNode* pRoot = apActor->GetNiNode();
+    if (!pRoot)
+        return "no 3D";
+
+    const NiPoint3 cRoot = pRoot->worldTranslate;
+    const float cDx = cRoot.x - apActor->position.x;
+    const float cDy = cRoot.y - apActor->position.y;
+    const float cDz = cRoot.z - apActor->position.z;
+    const float cOffset = std::sqrt(cDx * cDx + cDy * cDy + cDz * cDz);
+    const bool cHasController = apActor->currentProcess && apActor->currentProcess->GetCharController();
+
+    return fmt::format("3D {:.0f} from ref{}, {}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", cHasController ? "controller" : "NO CONTROLLER");
+}
+
+std::vector<SwingCandidate> FindSwingCandidates(Actor* apAttacker)
+{
+    std::vector<SwingCandidate> candidates;
+
+    const auto consider = [&](Actor* apActor)
+    {
+        if (!apActor || apActor == apAttacker || apActor->IsDead() || !apActor->GetNiNode())
+            return;
+        if (std::any_of(candidates.begin(), candidates.end(), [apActor](const SwingCandidate& acCandidate) { return acCandidate.pActor == apActor; }))
+            return;
+
+        const float cDx = apActor->position.x - apAttacker->position.x;
+        const float cDy = apActor->position.y - apAttacker->position.y;
+        const float cDistance = std::sqrt(cDx * cDx + cDy * cDy);
+        const float cAngle = AngleTo(apAttacker, apActor);
+        if (cDistance > kSwingRadius || std::abs(cAngle) > kSwingHalfAngle)
+            return;
+
+        candidates.push_back({apActor, cDistance, cAngle, apActor->position.z - apAttacker->position.z});
+    };
+
+    consider(PlayerCharacter::Get());
+
+    auto view = World::Get().view<FormIdComponent>();
+    for (const auto cEntity : view)
+        consider(Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(cEntity).Id)));
+
+    std::sort(candidates.begin(), candidates.end(), [](const SwingCandidate& acLeft, const SwingCandidate& acRight) { return acLeft.Distance < acRight.Distance; });
+    return candidates;
+}
+} // namespace
+
+void OnMeleeSwing(Actor* apAttacker, const uint32_t* apHitTargets, size_t aHitCount) noexcept
+{
+    if (!apAttacker)
+        return;
+
+    const auto cNow = Clock::now();
+
+    if (aHitCount > 0)
+    {
+        std::string hits;
+        bool hitTwice = false;
+        bool hitPlayer = IsPlayer(apAttacker);
+        for (size_t i = 0; i < aHitCount; ++i)
+        {
+            Actor* pTarget = Cast<Actor>(TESForm::GetById(apHitTargets[i]));
+            hitPlayer = hitPlayer || IsPlayer(pTarget);
+            hitTwice = hitTwice || std::count(apHitTargets, apHitTargets + aHitCount, apHitTargets[i]) > 1;
+            hits += fmt::format("{}{}", i ? ", " : "", pTarget ? Describe(pTarget) : fmt::format("{:X}", apHitTargets[i]));
+        }
+
+        // NPCs hitting NPCs is too common to log every time, only what involves a player or looks wrong.
+        if (!hitPlayer && !hitTwice)
+            return;
+
+        std::lock_guard _(s_lock);
+        const uint64_t cId = s_nextSwingId++;
+        spdlog::info("[MeleeDiag] swing #{} by {} HIT {}", cId, Describe(apAttacker), hits);
+        if (hitTwice)
+            spdlog::warn("[MeleeDiag] swing #{} FLAG MULTI_HIT: one hit frame hit the same target more than once", cId);
+        return;
+    }
+
+    const auto cCandidates = FindSwingCandidates(apAttacker);
+    if (cCandidates.empty())
+        return;
+
+    // Same as above: NPCs missing each other is only logged when a player is part of it.
+    const bool cInvolvesPlayer = IsPlayer(apAttacker) || std::any_of(cCandidates.begin(), cCandidates.end(), [](const SwingCandidate& acCandidate) { return IsPlayer(acCandidate.pActor); });
+    if (!cInvolvesPlayer)
+        return;
+
+    std::string list;
+    for (size_t i = 0; i < cCandidates.size() && i < 4; ++i)
+    {
+        const auto& cCandidate = cCandidates[i];
+        list += fmt::format("{}{} at {:.0f} units, {:.0f} deg, height {:+.0f}, {}", i ? "; " : "", Describe(cCandidate.pActor), cCandidate.Distance, cCandidate.Angle,
+                            cCandidate.HeightDiff, DescribeBody(cCandidate.pActor));
+    }
+
+    std::lock_guard _(s_lock);
+    const uint64_t cId = s_nextSwingId++;
+    spdlog::warn("[MeleeDiag] swing #{} by {} FLAG MISS: hit nothing, in front within reach: {}. Attacker: {}, in combat: {}", cId, Describe(apAttacker), list,
+                 DescribeBody(apAttacker), apAttacker->IsInCombat());
+
+    while (!s_missedSwings.empty() && cNow - s_missedSwings.front().Time > kHistory)
+        s_missedSwings.pop_front();
+    s_missedSwings.push_back({cId, cNow, apAttacker->formID});
+}
+
+void OnMeleeHitOutsideSwing(Actor* apAttacker, Actor* apHittee) noexcept
+{
+    if (!apAttacker)
+        return;
+
+    const auto cNow = Clock::now();
+    std::lock_guard _(s_lock);
+    for (auto it = s_missedSwings.rbegin(); it != s_missedSwings.rend(); ++it)
+    {
+        if (it->AttackerId != apAttacker->formID || cNow - it->Time > kLateHitWindow)
+            continue;
+
+        spdlog::warn("[MeleeDiag] swing #{} FLAG LATE_HIT: {} hit {} {} ms after this swing was logged as a miss, so it wasn't one", it->Id, Describe(apAttacker),
+                     Describe(apHittee), Ms(cNow - it->Time));
+        return;
+    }
 }
 } // namespace DamageDiagnostics
