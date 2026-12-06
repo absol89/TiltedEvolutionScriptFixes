@@ -238,14 +238,14 @@ bool TP_MAKE_THISCALL(HookAddTarget, MagicTarget, MagicTarget::AddTargetData& ar
             return false;
         }
 
-        // Perk disarms (Disarming Bash etc.) come from the attacker's hit and its perks, which the victim's client
-        // doesn't run, so it gets told here. Shouts reach the victim's client through their own projectile.
+        // Disarms are sent to the victim's client, whose own checks decide if the weapon drops (see
+        // HookDisarmEffectCheck). Perk disarms (Disarming Bash etc.) come from the attacker's hit and perks, which the
+        // victim's client doesn't run. The shout's replayed projectile does reach the victim's client, but that client
+        // ignores it like any other attack from another player, see IsAttackOnPlayer().
         if (arData.pEffectItem->IsDisarmEffect() && arData.pCaster->GetExtension()->IsLocalPlayer() && World::Get().GetServerSettings().PvpEnabled)
         {
-            const SpellItem* pSpellItem = Cast<SpellItem>(arData.pSpell);
-            if (pSpellItem && pSpellItem->eDelivery == MagicSystem::Delivery::TOUCH)
-                World::Get().GetRunner().Trigger(addTargetEvent);
-
+            DamageDiagnostics::OnSpellHitSent(pTargetActor, arData.pCaster, arData.pSpell->GetName(), arData.pEffectItem->pEffectSetting->formID, arData.fMagnitude);
+            World::Get().GetRunner().Trigger(addTargetEvent);
             return false;
         }
 
