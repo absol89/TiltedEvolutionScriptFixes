@@ -460,6 +460,11 @@ const AnimationGraphDescriptor* BehaviorVar::Patch(BSAnimationGraphManager* apMa
         m_dragonGraphDescriptorHash = hash;
         spdlog::info(__FUNCTION__ ": captured modified BHR_Master (dragon) hash {:X}", hash);
         break;
+
+    case AnimationGraphDescriptor_HorseRootBehavior::m_key:
+        m_horseGraphDescriptorHash = hash;
+        spdlog::info(__FUNCTION__ ": captured modified HorseRootBehavior hash {:X}", hash);
+        break;
     }
 
     return ConstructModdedDescriptor(hash, foundRep, reverseMap);

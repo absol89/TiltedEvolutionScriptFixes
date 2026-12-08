@@ -8,7 +8,7 @@
 
 #include <Games/References.h>
 #include <Misc/BSFixedString.h>
-#include <Structs/Skyrim/AnimationGraphDescriptor_HorseRootBehavior.h>
+#include <ModCompat/BehaviorVar.h>
 #include <World.h>
 
 namespace
@@ -124,7 +124,7 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
     // get them through the action sync (why is not verified), so derive them from the synced Speed (first float of the descriptor).
     // The engine sends PairEnd straight to the graph (BGSSynchronizedAnimationInstance, 32797), so the action sync never forwards
     // it and a remote horse stays in its mount state: send it before moveStart.
-    if (apActor->GetExtension()->GraphDescriptorHash == AnimationGraphDescriptor_HorseRootBehavior::m_key && !second.Variables.Floats.empty())
+    if (BehaviorVar::IsHorse(apActor->GetExtension()->GraphDescriptorHash) && !second.Variables.Floats.empty())
     {
         const float cSpeed = second.Variables.Floats[0];
         const bool cWasMoving = aInterpolationComponent.IsMountMoving;
