@@ -70,6 +70,7 @@ enum ClientOpcode : unsigned char
     kSendModMessageRequest,
     kPlayerPerksRequest,
     kRequestPlayerHit,
+    kRequestPvpAggression,
     kClientOpcodeMax
 };
 
@@ -146,5 +147,6 @@ enum ServerOpcode : unsigned char
     kNotifyPlayerPerks,
     kNotifyPlayerHit,
     kNotifyTimeSkip,
+    kNotifyPvpAggression,
     kServerOpcodeMax
 };

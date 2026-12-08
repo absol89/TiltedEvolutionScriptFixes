@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstring>
 #include <Systems/PartyDamageSystem.h>
+#include <Systems/PvpHostilitySystem.h>
 #include <Games/Skyrim/EquipManager.h>
 #include <AI/AIProcess.h>
 #include <Misc/MiddleProcess.h>
@@ -1479,6 +1480,10 @@ static thread_local Actor* s_pRemoteHazardOwner = nullptr;
 bool TP_MAKE_THISCALL(HookIsHostileToActor, Actor, Actor* apTarget)
 {
     if (s_pRemoteHazardOwner && s_pRemoteHazardOwner == apTarget && apThis->GetExtension()->IsLocalPlayer())
+        return true;
+
+    // Players fighting each other in PvP, and their summons, see PvpHostilitySystem.
+    if (PvpHostilitySystem::AreHostile(apThis, apTarget))
         return true;
 
     return TiltedPhoques::ThisCall(RealIsHostileToActor, apThis, apTarget);

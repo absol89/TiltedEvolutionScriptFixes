@@ -13,6 +13,8 @@
 #include <Messages/NotifyDeathStateChange.h>
 #include <Messages/RequestPlayerHit.h>
 #include <Messages/NotifyPlayerHit.h>
+#include <Messages/RequestPvpAggression.h>
+#include <Messages/NotifyPvpAggression.h>
 
 ActorValueService::ActorValueService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
     : m_world(aWorld)
@@ -22,6 +24,7 @@ ActorValueService::ActorValueService(World& aWorld, entt::dispatcher& aDispatche
     m_updateDeltaHealthConnection = aDispatcher.sink<PacketEvent<RequestHealthChangeBroadcast>>().connect<&ActorValueService::OnHealthChangeBroadcast>(this);
     m_deathStateConnection = aDispatcher.sink<PacketEvent<RequestDeathStateChange>>().connect<&ActorValueService::OnDeathStateChange>(this);
     m_playerHitConnection = aDispatcher.sink<PacketEvent<RequestPlayerHit>>().connect<&ActorValueService::OnPlayerHit>(this);
+    m_pvpAggressionConnection = aDispatcher.sink<PacketEvent<RequestPvpAggression>>().connect<&ActorValueService::OnPvpAggression>(this);
 }
 
 void ActorValueService::OnActorValueChanges(const PacketEvent<RequestActorValueChanges>& acMessage) const noexcept
@@ -150,5 +153,23 @@ void ActorValueService::OnPlayerHit(const PacketEvent<RequestPlayerHit>& acMessa
     notify.Damage = message.Damage;
     notify.Flags = message.Flags;
 
+    pOwner->Send(notify);
+}
+
+void ActorValueService::OnPvpAggression(const PacketEvent<RequestPvpAggression>& acMessage) const noexcept
+{
+    // The client that owns the hurt player or summon is that player's own client: neither a player nor a summon ever
+    // changes owner.
+    auto view = m_world.view<OwnerComponent>();
+    const auto it = view.find(static_cast<entt::entity>(acMessage.Packet.HitteeId));
+    if (it == view.end())
+        return;
+
+    Player* pOwner = view.get<OwnerComponent>(*it).GetOwner();
+    if (!pOwner || pOwner == acMessage.pPlayer)
+        return;
+
+    NotifyPvpAggression notify;
+    notify.AttackerPlayerId = acMessage.pPlayer->GetId();
     pOwner->Send(notify);
 }

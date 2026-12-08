@@ -10,6 +10,7 @@ struct RequestActorMaxValueChanges;
 struct RequestHealthChangeBroadcast;
 struct RequestDeathStateChange;
 struct RequestPlayerHit;
+struct RequestPvpAggression;
 
 /**
  * @brief Broadcasts changes in (max) actor values and updates them server side.
@@ -29,10 +30,12 @@ private:
     void OnHealthChangeBroadcast(const PacketEvent<RequestHealthChangeBroadcast>& acMessage) const noexcept;
     void OnDeathStateChange(const PacketEvent<RequestDeathStateChange>& acMessage) const noexcept;
     void OnPlayerHit(const PacketEvent<RequestPlayerHit>& acMessage) const noexcept;
+    void OnPvpAggression(const PacketEvent<RequestPvpAggression>& acMessage) const noexcept;
 
     entt::scoped_connection m_updateHealthConnection;
     entt::scoped_connection m_updateMaxValueConnection;
     entt::scoped_connection m_updateDeltaHealthConnection;
     entt::scoped_connection m_deathStateConnection;
     entt::scoped_connection m_playerHitConnection;
+    entt::scoped_connection m_pvpAggressionConnection;
 };

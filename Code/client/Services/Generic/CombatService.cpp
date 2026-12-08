@@ -4,6 +4,8 @@
 #include <Events/UpdateEvent.h>
 #include <Events/ProjectileLaunchedEvent.h>
 #include <Events/HitEvent.h>
+#include <Systems/PvpHostilitySystem.h>
+#include <Messages/NotifyPvpAggression.h>
 
 #include <Messages/ProjectileLaunchRequest.h>
 #include <Messages/NotifyProjectileLaunch.h>
@@ -16,6 +18,7 @@
 #include <Forms/TESAmmo.h>
 #include <Games/ActorExtension.h>
 #include <Actor.h>
+#include <PlayerCharacter.h>
 
 namespace
 {
@@ -29,6 +32,7 @@ CombatService::CombatService(World& aWorld, TransportService& aTransport, entt::
 {
     m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&CombatService::OnUpdate>(this);
     m_hitConnection = aDispatcher.sink<HitEvent>().connect<&CombatService::OnHitEvent>(this);
+    m_pvpAggressionConnection = aDispatcher.sink<NotifyPvpAggression>().connect<&CombatService::OnNotifyPvpAggression>(this);
     m_localComponentRemoved = m_world.on_destroy<LocalComponent>().connect<&CombatService::OnLocalComponentRemoved>(this);
     m_projectileLaunchedConnection = aDispatcher.sink<ProjectileLaunchedEvent>().connect<&CombatService::OnProjectileLaunchedEvent>(this);
     m_projectileLaunchConnection = aDispatcher.sink<NotifyProjectileLaunch>().connect<&CombatService::OnNotifyProjectileLaunch>(this);
@@ -37,6 +41,7 @@ CombatService::CombatService(World& aWorld, TransportService& aTransport, entt::
 void CombatService::OnUpdate(const UpdateEvent& acEvent) const noexcept
 {
     RunTargetUpdates(static_cast<float>(acEvent.Delta));
+    PvpHostilitySystem::Update(static_cast<float>(acEvent.Delta));
     RunSummonTargetUpdates(static_cast<float>(acEvent.Delta));
 }
 
@@ -170,6 +175,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
 
 void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 {
+    PvpHostilitySystem::OnHit(Cast<Actor>(TESForm::GetById(acEvent.HitterId)), Cast<Actor>(TESForm::GetById(acEvent.HitteeId)));
     SendSummonsAtEnemyPlayer(acEvent);
 
 #if 0
@@ -209,6 +215,22 @@ void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 #endif
 }
 
+void CombatService::OnNotifyPvpAggression(const NotifyPvpAggression& acMessage) const noexcept
+{
+    PvpHostilitySystem::OnAggressionReceived(acMessage.AttackerPlayerId);
+
+    // That player hurt the local player or one of its summons on their client.
+    auto view = m_world.view<FormIdComponent, PlayerComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<PlayerComponent>(entity).Id == acMessage.AttackerPlayerId)
+        {
+            SendSummonsAt(Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id)));
+            return;
+        }
+    }
+}
+
 void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noexcept
 {
     if (!m_world.GetServerSettings().PvpEnabled)
@@ -225,7 +247,12 @@ void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noex
     else if (pHitter->GetExtension()->IsLocalPlayer() && pHittee->GetExtension()->IsRemotePlayer())
         pEnemy = pHittee;
 
-    if (!pEnemy || pEnemy->IsDead())
+    SendSummonsAt(pEnemy);
+}
+
+void CombatService::SendSummonsAt(Actor* apEnemy) const noexcept
+{
+    if (!m_world.GetServerSettings().PvpEnabled || !apEnemy || apEnemy->IsDead())
         return;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
@@ -236,14 +263,14 @@ void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noex
             continue;
 
         const auto* pCombatComponent = m_world.try_get<CombatComponent>(entity);
-        const bool cIsAttackingEnemy = pCombatComponent && pCombatComponent->TargetFormId == pEnemy->formID && pSummon->IsInCombat();
+        const bool cIsAttackingEnemy = pCombatComponent && pCombatComponent->TargetFormId == apEnemy->formID && pSummon->IsInCombat();
 
-        m_world.emplace_or_replace<CombatComponent>(entity, pEnemy->formID).Timer = kSummonAggroSeconds;
+        m_world.emplace_or_replace<CombatComponent>(entity, apEnemy->formID).Timer = kSummonAggroSeconds;
 
         // Commanded actors are only hostile to whoever is fighting their commander according to the target's own
         // combat group, and a remote copy doesn't have one, so the target has to be forced.
         if (!cIsAttackingEnemy)
-            pSummon->StartCombat(pEnemy);
+            pSummon->StartCombat(apEnemy);
     }
 }
 
@@ -260,6 +287,9 @@ void CombatService::RunSummonTargetUpdates(const float acDelta) const noexcept
         combatComponent.Timer -= acDelta;
 
         Actor* pEnemy = Cast<Actor>(TESForm::GetById(combatComponent.TargetFormId));
+        // The fight goes on as long as the two players are hostile, see PvpHostilitySystem.
+        if (cIsPvpEnabled && pEnemy && !pEnemy->IsDead() && PvpHostilitySystem::AreHostile(PlayerCharacter::Get(), pEnemy))
+            combatComponent.Timer = std::max(combatComponent.Timer, 1.f);
         if (cIsPvpEnabled && combatComponent.Timer > 0.f && pEnemy && !pEnemy->IsDead())
             continue;
 
