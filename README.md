@@ -12,8 +12,8 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-15 playtest
-This branch (`API-Together-1.8.7-15`, tag `v1.8.7-15`) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
+## v1.8.7-16 playtest
+This build (tag `v1.8.7-16`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
 
 ### New features
 - **Proximity voice chat**: built in and relayed through the game server, so it needs no separate program or port. Uses Opus. Servers turn it on with `Voice:bVoip`. Players pick an input device and *Connect to voip* in Settings, and can set per-player volumes and a noise gate from the player list.
@@ -21,6 +21,8 @@ This branch (`API-Together-1.8.7-15`, tag `v1.8.7-15`) is a community playtest b
 - **Name tags and privacy**: name tags above players with on/party/off filters, "Known names" (players outside your party show as *Stranger*), floating chat lines above heads, and Swedish strings.
 - **Item drops** (upstream #913, draft by miredirex): dropped items are synced as server-tracked references. Other players' crafted potions spawn from their recipe.
 - **Mod animation sync and `/wave`** (upstream #879, DJLegends).
+- **Horse and mount sync** (upstream #957): remote horses run instead of sliding, and mount ownership, riders and dismounts sync between players.
+- **PvP hostility**: with PvP on, two players become hostile only once one of them hurts the other or the other's summons, for 60 seconds after the last hit. Combat starts as against an NPC, and both players' summons go after the other player, or a closer enemy summon. A third player stays neutral until they join in, and summons never turn on their own owner.
 
 ### New server settings
 - `Gameplay:bAllowConsoleCommands` (default `true`). When `false`, commands typed into the console are refused, but the console still opens for reading reference ids, and mods can still run commands. `ToggleConsoleCommands` switches it while the server runs.
@@ -38,11 +40,16 @@ This branch (`API-Together-1.8.7-15`, tag `v1.8.7-15`) is a community playtest b
 - Crash fixes: an activated object deleted before activation, a missing launched projectile, teleporting a remote actor into an unloaded exterior cell, and Papyrus natives that weren't ready at startup.
 - Summons no longer get death items. Unresolved spells and shouts aren't equipped. Remote actors don't look crouched with different behavior mods. Torso-less remote players get an invisible body. Beast form leave and the Riften North Gate guard scene are fixed.
 - Floating Subtitles can hook subtitles alongside Skyrim Together.
+- PvP: the Disarm shout works on other players. As in the base game, it only disarms a target whose level is at most the shout's magnitude, and only a drawn weapon. Sneak attack damage no longer applies when the victim can see the attacker.
+- PvP: the player whose character got the server's first id lost the caster on their spells against other players (disarms didn't land) and the attacker on their hits. The server no longer gives out that id.
+- A mod's harmless script cloak (Campfire's Follower Delegate Spell, used by Last Seed) is no longer sent to other players.
+- A crash no longer freezes the game: the crash line is written to the log before the dump, and the dump is written from a separate thread.
 - Server list announces over IPv4 only. If still v6 make an issue.
 
 ### Playtest-only diagnostics
 - mimalloc secure mode: heap corruption crashes with a log in `logs\mimalloc_errors.log` instead of freezing.
 - Tag builds that aren't on master keep F6/F7 and the console. The console follows Skyrim Together Tweaks' `bEnableConsole`.
+- `[MeleeDiag]` lines for melee swings that reach a target in front but don't hit it, `[DmgDiag]` lines for PvP hits and spells sent and received, `[DisarmDiag]` lines for the disarm check on the local player, and `[PvpHostility]` lines when players turn hostile.
 
 ## Getting started
 To play Skyrim Together, go to the [nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/69993).
