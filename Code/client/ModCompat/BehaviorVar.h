@@ -3,6 +3,7 @@
 #include <Structs/AnimationGraphDescriptorManager.h>
 #include <Structs/Skyrim/AnimationGraphDescriptor_Master_Behavior.h>
 #include <Structs/Skyrim/AnimationGraphDescriptor_BHR_Master.h>
+#include <Structs/Skyrim/AnimationGraphDescriptor_HorseRootBehavior.h>
 
 struct BehaviorVar
 {
@@ -24,6 +25,11 @@ struct BehaviorVar
     void FailList(const uint64_t acHash);
     static const bool IsDragon(const uint64_t acHash) { return acHash == Get()->m_dragonGraphDescriptorHash; }
     static const uint64_t GetHumanoidHash()           { return Get()->m_humanoidGraphDescriptorHash; }
+    // True for the vanilla horse behavior and for a behavior mod that replaces it (e.g. HorsePower)
+    static const bool IsHorse(const uint64_t acHash)
+    {
+        return acHash == AnimationGraphDescriptor_HorseRootBehavior::m_key || acHash == Get()->m_horseGraphDescriptorHash;
+    }
 
     void Init();
     void Debug();
@@ -34,9 +40,10 @@ private:
 
     // These start out with the unmodded hashes and save the modded
     // hash if behavior is modified. Humanoid is used to return from 
-    // beast mode, and dragon is used for IsDragon() test.
+    // beast mode, dragon is used for IsDragon() and horse for IsHorse().
     uint64_t m_humanoidGraphDescriptorHash {AnimationGraphDescriptor_Master_Behavior::m_key};
     uint64_t m_dragonGraphDescriptorHash   {AnimationGraphDescriptor_BHR_Master::m_key};
+    uint64_t m_horseGraphDescriptorHash    {AnimationGraphDescriptor_HorseRootBehavior::m_key};
 
     void SeedAnimationVariables(
         const uint64_t acHash,
