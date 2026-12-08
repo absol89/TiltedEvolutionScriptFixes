@@ -4,6 +4,7 @@
 #include <Events/UpdateEvent.h>
 #include <Events/ProjectileLaunchedEvent.h>
 #include <Events/HitEvent.h>
+#include <Systems/DamageDiagnostics.h>
 
 #include <Messages/ProjectileLaunchRequest.h>
 #include <Messages/NotifyProjectileLaunch.h>
@@ -38,6 +39,7 @@ void CombatService::OnUpdate(const UpdateEvent& acEvent) const noexcept
 {
     RunTargetUpdates(static_cast<float>(acEvent.Delta));
     RunSummonTargetUpdates(static_cast<float>(acEvent.Delta));
+    DamageDiagnostics::Update();
 }
 
 void CombatService::OnLocalComponentRemoved(entt::registry& aRegistry, entt::entity aEntity) const noexcept

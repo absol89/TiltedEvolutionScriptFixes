@@ -320,6 +320,62 @@ std::vector<SwingCandidate> FindSwingCandidates(Actor* apAttacker)
 }
 } // namespace
 
+namespace
+{
+// The game finds a swing's targets a frame or so after the hit frame (12 to 17 ms in the Dec 8 test), and Precision
+// later still, so a swing is only judged once this has passed.
+constexpr auto kSwingVerdictDelay = std::chrono::milliseconds(300);
+
+struct PendingSwing
+{
+    uint64_t Id = 0;
+    Clock::time_point Time{};
+    uint32_t AttackerId = 0;
+    std::string AttackerText;
+    // Who stood in front within reach at the hit frame, empty if nobody.
+    std::string InFront;
+    bool InvolvesPlayer = false;
+    std::vector<uint32_t> Hits;
+    std::string HitsText;
+    bool HitPlayer = false;
+};
+std::deque<PendingSwing> s_pendingSwings;
+
+void AddHit(PendingSwing& aSwing, Actor* apHittee, uint32_t aHitteeId, Clock::time_point aNow)
+{
+    aSwing.HitsText += fmt::format("{}{} after {} ms", aSwing.Hits.empty() ? "" : ", ", apHittee ? Describe(apHittee) : fmt::format("{:X}", aHitteeId), Ms(aNow - aSwing.Time));
+    aSwing.Hits.push_back(aHitteeId);
+    aSwing.HitPlayer = aSwing.HitPlayer || IsPlayer(apHittee);
+}
+
+void Judge(const PendingSwing& acSwing)
+{
+    if (acSwing.Hits.empty())
+    {
+        // Nobody to hit or no player involved: a plain whiff, or NPCs missing each other, not logged.
+        if (acSwing.InFront.empty() || !acSwing.InvolvesPlayer)
+            return;
+
+        spdlog::warn("[MeleeDiag] swing #{} by {} FLAG MISS: hit nothing within {} ms, in front within reach at the hit frame: {}", acSwing.Id, acSwing.AttackerText,
+                     Ms(kSwingVerdictDelay), acSwing.InFront);
+        s_missedSwings.push_back({acSwing.Id, acSwing.Time, acSwing.AttackerId});
+        return;
+    }
+
+    bool hitTwice = false;
+    for (const uint32_t cId : acSwing.Hits)
+        hitTwice = hitTwice || std::count(acSwing.Hits.begin(), acSwing.Hits.end(), cId) > 1;
+
+    // NPCs hitting NPCs is too common to log every time, only what involves a player or looks wrong.
+    if (!acSwing.InvolvesPlayer && !acSwing.HitPlayer && !hitTwice)
+        return;
+
+    spdlog::info("[MeleeDiag] swing #{} by {} HIT {}", acSwing.Id, acSwing.AttackerText, acSwing.HitsText);
+    if (hitTwice)
+        spdlog::warn("[MeleeDiag] swing #{} FLAG MULTI_HIT: one swing hit the same target more than once", acSwing.Id);
+}
+} // namespace
+
 void OnMeleeSwing(Actor* apAttacker, const uint32_t* apHitTargets, size_t aHitCount) noexcept
 {
     if (!apAttacker)
@@ -327,56 +383,30 @@ void OnMeleeSwing(Actor* apAttacker, const uint32_t* apHitTargets, size_t aHitCo
 
     const auto cNow = Clock::now();
 
-    if (aHitCount > 0)
-    {
-        std::string hits;
-        bool hitTwice = false;
-        bool hitPlayer = IsPlayer(apAttacker);
-        for (size_t i = 0; i < aHitCount; ++i)
-        {
-            Actor* pTarget = Cast<Actor>(TESForm::GetById(apHitTargets[i]));
-            hitPlayer = hitPlayer || IsPlayer(pTarget);
-            hitTwice = hitTwice || std::count(apHitTargets, apHitTargets + aHitCount, apHitTargets[i]) > 1;
-            hits += fmt::format("{}{}", i ? ", " : "", pTarget ? Describe(pTarget) : fmt::format("{:X}", apHitTargets[i]));
-        }
-
-        // NPCs hitting NPCs is too common to log every time, only what involves a player or looks wrong.
-        if (!hitPlayer && !hitTwice)
-            return;
-
-        std::lock_guard _(s_lock);
-        const uint64_t cId = s_nextSwingId++;
-        spdlog::info("[MeleeDiag] swing #{} by {} HIT {}", cId, Describe(apAttacker), hits);
-        if (hitTwice)
-            spdlog::warn("[MeleeDiag] swing #{} FLAG MULTI_HIT: one hit frame hit the same target more than once", cId);
-        return;
-    }
+    PendingSwing swing{};
+    swing.Time = cNow;
+    swing.AttackerId = apAttacker->formID;
+    swing.AttackerText = Describe(apAttacker);
+    swing.InvolvesPlayer = IsPlayer(apAttacker);
 
     const auto cCandidates = FindSwingCandidates(apAttacker);
-    if (cCandidates.empty())
-        return;
-
-    // Same as above: NPCs missing each other is only logged when a player is part of it.
-    const bool cInvolvesPlayer = IsPlayer(apAttacker) || std::any_of(cCandidates.begin(), cCandidates.end(), [](const SwingCandidate& acCandidate) { return IsPlayer(acCandidate.pActor); });
-    if (!cInvolvesPlayer)
-        return;
-
-    std::string list;
-    for (size_t i = 0; i < cCandidates.size() && i < 4; ++i)
+    for (size_t i = 0; i < cCandidates.size(); ++i)
     {
         const auto& cCandidate = cCandidates[i];
-        list += fmt::format("{}{} at {:.0f} units, {:.0f} deg, height {:+.0f}, {}", i ? "; " : "", Describe(cCandidate.pActor), cCandidate.Distance, cCandidate.Angle,
-                            cCandidate.HeightDiff, DescribeBody(cCandidate.pActor));
+        swing.InvolvesPlayer = swing.InvolvesPlayer || IsPlayer(cCandidate.pActor);
+        if (i < 4)
+            swing.InFront += fmt::format("{}{} at {:.0f} units, {:.0f} deg, height {:+.0f}, {}", i ? "; " : "", Describe(cCandidate.pActor), cCandidate.Distance,
+                                         cCandidate.Angle, cCandidate.HeightDiff, DescribeBody(cCandidate.pActor));
     }
+    if (!swing.InFront.empty())
+        swing.InFront += fmt::format(". Attacker: {}, in combat: {}", DescribeBody(apAttacker), apAttacker->IsInCombat());
+
+    for (size_t i = 0; i < aHitCount; ++i)
+        AddHit(swing, Cast<Actor>(TESForm::GetById(apHitTargets[i])), apHitTargets[i], cNow);
 
     std::lock_guard _(s_lock);
-    const uint64_t cId = s_nextSwingId++;
-    spdlog::warn("[MeleeDiag] swing #{} by {} FLAG MISS: hit nothing, in front within reach: {}. Attacker: {}, in combat: {}", cId, Describe(apAttacker), list,
-                 DescribeBody(apAttacker), apAttacker->IsInCombat());
-
-    while (!s_missedSwings.empty() && cNow - s_missedSwings.front().Time > kHistory)
-        s_missedSwings.pop_front();
-    s_missedSwings.push_back({cId, cNow, apAttacker->formID});
+    swing.Id = s_nextSwingId++;
+    s_pendingSwings.push_back(std::move(swing));
 }
 
 void OnMeleeHitOutsideSwing(Actor* apAttacker, Actor* apHittee) noexcept
@@ -386,14 +416,40 @@ void OnMeleeHitOutsideSwing(Actor* apAttacker, Actor* apHittee) noexcept
 
     const auto cNow = Clock::now();
     std::lock_guard _(s_lock);
+
+    // The hit of a swing still waiting for its verdict, the latest one of this attacker.
+    for (auto it = s_pendingSwings.rbegin(); it != s_pendingSwings.rend(); ++it)
+    {
+        if (it->AttackerId == apAttacker->formID)
+        {
+            AddHit(*it, apHittee, apHittee ? apHittee->formID : 0, cNow);
+            return;
+        }
+    }
+
     for (auto it = s_missedSwings.rbegin(); it != s_missedSwings.rend(); ++it)
     {
         if (it->AttackerId != apAttacker->formID || cNow - it->Time > kLateHitWindow)
             continue;
 
-        spdlog::warn("[MeleeDiag] swing #{} FLAG LATE_HIT: {} hit {} {} ms after this swing was logged as a miss, so it wasn't one", it->Id, Describe(apAttacker),
+        spdlog::warn("[MeleeDiag] swing #{} FLAG LATE_HIT: {} hit {} {} ms after this swing's hit frame, after it was logged as a miss", it->Id, Describe(apAttacker),
                      Describe(apHittee), Ms(cNow - it->Time));
         return;
+    }
+}
+
+void Update() noexcept
+{
+    const auto cNow = Clock::now();
+    std::lock_guard _(s_lock);
+
+    while (!s_missedSwings.empty() && cNow - s_missedSwings.front().Time > kHistory)
+        s_missedSwings.pop_front();
+
+    while (!s_pendingSwings.empty() && cNow - s_pendingSwings.front().Time > kSwingVerdictDelay)
+    {
+        Judge(s_pendingSwings.front());
+        s_pendingSwings.pop_front();
     }
 }
 } // namespace DamageDiagnostics
