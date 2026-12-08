@@ -152,6 +152,44 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
     }
 
     {
+        RequestPvpAggression request;
+        request.HitteeId = 0x4321;
+
+        Buffer::Writer writer(&buff);
+        request.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ClientMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == request.GetOpcode());
+
+        auto pRequest = CastUnique<RequestPvpAggression>(std::move(pMessage));
+        REQUIRE(*pRequest == request);
+    }
+
+    {
+        NotifyPvpAggression notify;
+        notify.AttackerPlayerId = 3;
+
+        Buffer::Writer writer(&buff);
+        notify.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ServerMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == notify.GetOpcode());
+
+        auto pNotify = CastUnique<NotifyPvpAggression>(std::move(pMessage));
+        REQUIRE(*pNotify == notify);
+    }
+
+    {
         DropItemRequest request;
         request.LocalId = 0xFF001234;
         request.Item.BaseId = GameId(0, 0x12EB7);

@@ -33,7 +33,7 @@ struct CharacterSpawnRequest final : ServerMessage
                InventoryContent == acRhs.InventoryContent && FactionsContent == acRhs.FactionsContent &&
                ActionsToReplay == acRhs.ActionsToReplay && FaceTints == acRhs.FaceTints && PlayerId == acRhs.PlayerId &&
                OwnershipEpoch == acRhs.OwnershipEpoch && IsDead == acRhs.IsDead && IsPlayer == acRhs.IsPlayer && IsWeaponDrawn == acRhs.IsWeaponDrawn &&
-               IsPlayerSummon == acRhs.IsPlayerSummon && LeveledNpcPickId == acRhs.LeveledNpcPickId && GetOpcode() == acRhs.GetOpcode();
+               IsPlayerSummon == acRhs.IsPlayerSummon && SummonerPlayerId == acRhs.SummonerPlayerId && LeveledNpcPickId == acRhs.LeveledNpcPickId && GetOpcode() == acRhs.GetOpcode();
     }
 
     uint32_t ServerId{};
@@ -56,4 +56,7 @@ struct CharacterSpawnRequest final : ServerMessage
     bool IsPlayer{};
     bool IsWeaponDrawn{};
     bool IsPlayerSummon{};
+    // The player whose summon this is, 0 if it isn't one. Clients command every other player's summon themselves, so
+    // they can't tell from the game whose it is.
+    uint32_t SummonerPlayerId{};
 };

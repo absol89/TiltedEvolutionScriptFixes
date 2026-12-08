@@ -789,6 +789,10 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
     {
         // Prevents remote summons agroing other players.
         pActor->SetCommandingActor(PlayerCharacter::Get()->GetHandle());
+
+        // So it's known whose summon it is, see PvpHostilitySystem.
+        if (acMessage.SummonerPlayerId != 0)
+            m_world.emplace_or_replace<SummonOwnerComponent>(*entity, acMessage.SummonerPlayerId);
     }
 
     // Static references arrive with their own locally rolled leveled pick; conform to the owner's.

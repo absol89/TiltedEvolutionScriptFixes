@@ -4,6 +4,8 @@
 #include <Events/UpdateEvent.h>
 #include <Events/ProjectileLaunchedEvent.h>
 #include <Events/HitEvent.h>
+#include <Systems/PvpHostilitySystem.h>
+#include <Messages/NotifyPvpAggression.h>
 #include <Systems/DamageDiagnostics.h>
 
 #include <Messages/ProjectileLaunchRequest.h>
@@ -17,11 +19,17 @@
 #include <Forms/TESAmmo.h>
 #include <Games/ActorExtension.h>
 #include <Actor.h>
+#include <PlayerCharacter.h>
 
 namespace
 {
 // How long after the last hit between two players the local summons keep attacking the other player.
 constexpr float kSummonAggroSeconds = 30.f;
+// How often local summons look for the closest enemy of a hostile player's side, and how far they look.
+constexpr float kSummonRetargetSeconds = 1.f;
+constexpr float kSummonRetargetRange = 4096.f;
+// A summon only switches to another enemy when that one is closer than this share of the distance to its target.
+constexpr float kSummonRetargetCloserRatio = 0.75f;
 }
 
 CombatService::CombatService(World& aWorld, TransportService& aTransport, entt::dispatcher& aDispatcher)
@@ -30,6 +38,7 @@ CombatService::CombatService(World& aWorld, TransportService& aTransport, entt::
 {
     m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&CombatService::OnUpdate>(this);
     m_hitConnection = aDispatcher.sink<HitEvent>().connect<&CombatService::OnHitEvent>(this);
+    m_pvpAggressionConnection = aDispatcher.sink<NotifyPvpAggression>().connect<&CombatService::OnNotifyPvpAggression>(this);
     m_localComponentRemoved = m_world.on_destroy<LocalComponent>().connect<&CombatService::OnLocalComponentRemoved>(this);
     m_projectileLaunchedConnection = aDispatcher.sink<ProjectileLaunchedEvent>().connect<&CombatService::OnProjectileLaunchedEvent>(this);
     m_projectileLaunchConnection = aDispatcher.sink<NotifyProjectileLaunch>().connect<&CombatService::OnNotifyProjectileLaunch>(this);
@@ -38,7 +47,9 @@ CombatService::CombatService(World& aWorld, TransportService& aTransport, entt::
 void CombatService::OnUpdate(const UpdateEvent& acEvent) const noexcept
 {
     RunTargetUpdates(static_cast<float>(acEvent.Delta));
+    PvpHostilitySystem::Update(static_cast<float>(acEvent.Delta));
     RunSummonTargetUpdates(static_cast<float>(acEvent.Delta));
+    RunSummonRetargeting(static_cast<float>(acEvent.Delta));
     DamageDiagnostics::Update();
 }
 
@@ -172,6 +183,7 @@ void CombatService::OnNotifyProjectileLaunch(const NotifyProjectileLaunch& acMes
 
 void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 {
+    PvpHostilitySystem::OnHit(Cast<Actor>(TESForm::GetById(acEvent.HitterId)), Cast<Actor>(TESForm::GetById(acEvent.HitteeId)));
     SendSummonsAtEnemyPlayer(acEvent);
 
 #if 0
@@ -211,6 +223,22 @@ void CombatService::OnHitEvent(const HitEvent& acEvent) const noexcept
 #endif
 }
 
+void CombatService::OnNotifyPvpAggression(const NotifyPvpAggression& acMessage) const noexcept
+{
+    PvpHostilitySystem::OnAggressionReceived(acMessage.AttackerPlayerId);
+
+    // That player hurt the local player or one of its summons on their client.
+    auto view = m_world.view<FormIdComponent, PlayerComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<PlayerComponent>(entity).Id == acMessage.AttackerPlayerId)
+        {
+            SendSummonsAt(Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id)));
+            return;
+        }
+    }
+}
+
 void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noexcept
 {
     if (!m_world.GetServerSettings().PvpEnabled)
@@ -227,7 +255,12 @@ void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noex
     else if (pHitter->GetExtension()->IsLocalPlayer() && pHittee->GetExtension()->IsRemotePlayer())
         pEnemy = pHittee;
 
-    if (!pEnemy || pEnemy->IsDead())
+    SendSummonsAt(pEnemy);
+}
+
+void CombatService::SendSummonsAt(Actor* apEnemy) const noexcept
+{
+    if (!m_world.GetServerSettings().PvpEnabled || !apEnemy || apEnemy->IsDead())
         return;
 
     auto view = m_world.view<FormIdComponent, LocalComponent>();
@@ -238,14 +271,14 @@ void CombatService::SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noex
             continue;
 
         const auto* pCombatComponent = m_world.try_get<CombatComponent>(entity);
-        const bool cIsAttackingEnemy = pCombatComponent && pCombatComponent->TargetFormId == pEnemy->formID && pSummon->IsInCombat();
+        const bool cIsAttackingEnemy = pCombatComponent && pCombatComponent->TargetFormId == apEnemy->formID && pSummon->IsInCombat();
 
-        m_world.emplace_or_replace<CombatComponent>(entity, pEnemy->formID).Timer = kSummonAggroSeconds;
+        m_world.emplace_or_replace<CombatComponent>(entity, apEnemy->formID).Timer = kSummonAggroSeconds;
 
         // Commanded actors are only hostile to whoever is fighting their commander according to the target's own
         // combat group, and a remote copy doesn't have one, so the target has to be forced.
         if (!cIsAttackingEnemy)
-            pSummon->StartCombat(pEnemy);
+            pSummon->StartCombat(apEnemy);
     }
 }
 
@@ -262,6 +295,9 @@ void CombatService::RunSummonTargetUpdates(const float acDelta) const noexcept
         combatComponent.Timer -= acDelta;
 
         Actor* pEnemy = Cast<Actor>(TESForm::GetById(combatComponent.TargetFormId));
+        // The fight goes on as long as the two players are hostile, see PvpHostilitySystem.
+        if (cIsPvpEnabled && pEnemy && !pEnemy->IsDead() && PvpHostilitySystem::AreHostile(PlayerCharacter::Get(), pEnemy))
+            combatComponent.Timer = std::max(combatComponent.Timer, 1.f);
         if (cIsPvpEnabled && combatComponent.Timer > 0.f && pEnemy && !pEnemy->IsDead())
             continue;
 
@@ -274,6 +310,73 @@ void CombatService::RunSummonTargetUpdates(const float acDelta) const noexcept
 
     for (const auto entity : toRemove)
         m_world.remove<CombatComponent>(entity);
+}
+
+// With PvP hostilities, local summons go after whichever enemy is closest: the hostile player, or one of that player's
+// summons, so summons end up fighting each other when they're nearer than the players.
+void CombatService::RunSummonRetargeting(const float acDelta) const noexcept
+{
+    static float s_timer = 0.f;
+    s_timer -= acDelta;
+    if (s_timer > 0.f)
+        return;
+    s_timer = kSummonRetargetSeconds;
+
+    if (!m_world.GetServerSettings().PvpEnabled || !PvpHostilitySystem::HasAnyHostility())
+        return;
+
+    // Every other player's copy and summon here, the only actors a side can be hostile to.
+    Vector<Actor*> enemies{};
+    auto playerView = m_world.view<FormIdComponent, PlayerComponent>();
+    for (const auto entity : playerView)
+        if (Actor* pActor = Cast<Actor>(TESForm::GetById(playerView.get<FormIdComponent>(entity).Id)); pActor && !pActor->IsDead())
+            enemies.push_back(pActor);
+    auto summonView = m_world.view<FormIdComponent, SummonOwnerComponent>();
+    for (const auto entity : summonView)
+        if (Actor* pActor = Cast<Actor>(TESForm::GetById(summonView.get<FormIdComponent>(entity).Id)); pActor && !pActor->IsDead())
+            enemies.push_back(pActor);
+
+    const auto distanceSq = [](Actor* apA, Actor* apB)
+    {
+        const float cDx = apA->position.x - apB->position.x;
+        const float cDy = apA->position.y - apB->position.y;
+        const float cDz = apA->position.z - apB->position.z;
+        return cDx * cDx + cDy * cDy + cDz * cDz;
+    };
+
+    auto view = m_world.view<FormIdComponent, LocalComponent>();
+    for (const auto entity : view)
+    {
+        Actor* pSummon = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+        if (!pSummon || !pSummon->IsPlayerSummon() || pSummon->IsDead())
+            continue;
+
+        Actor* pClosest = nullptr;
+        float closestSq = kSummonRetargetRange * kSummonRetargetRange;
+        for (Actor* pEnemy : enemies)
+        {
+            const float cSq = distanceSq(pSummon, pEnemy);
+            if (cSq < closestSq && PvpHostilitySystem::AreHostile(pSummon, pEnemy))
+            {
+                pClosest = pEnemy;
+                closestSq = cSq;
+            }
+        }
+        if (!pClosest)
+            continue;
+
+        const auto* pCombatComponent = m_world.try_get<CombatComponent>(entity);
+        Actor* pCurrent = pCombatComponent ? Cast<Actor>(TESForm::GetById(pCombatComponent->TargetFormId)) : nullptr;
+        const bool cHasTarget = pCurrent && !pCurrent->IsDead() && PvpHostilitySystem::AreHostile(pSummon, pCurrent) && pSummon->IsInCombat();
+        if (pCurrent == pClosest && cHasTarget)
+            continue;
+        if (cHasTarget && closestSq > distanceSq(pSummon, pCurrent) * kSummonRetargetCloserRatio * kSummonRetargetCloserRatio)
+            continue;
+
+        spdlog::info("[PvpHostility] summon {:X} goes after {:X}, the closest enemy", pSummon->formID, pClosest->formID);
+        m_world.emplace_or_replace<CombatComponent>(entity, pClosest->formID).Timer = kSummonAggroSeconds;
+        pSummon->StartCombat(pClosest);
+    }
 }
 
 void CombatService::RunTargetUpdates(const float acDelta) const noexcept

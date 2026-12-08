@@ -88,6 +88,11 @@ void CharacterService::Serialize(World& aRegistry, entt::entity aEntity, Charact
     if (pOwnerComponent)
     {
         apSpawnRequest->OwnershipEpoch = pOwnerComponent->OwnershipEpoch;
+
+        // A player's summon stays with the client that summoned it, see RequestOwnershipClaim.
+        if (characterComponent.IsPlayerSummon())
+            if (const Player* pOwner = pOwnerComponent->GetOwner())
+                apSpawnRequest->SummonerPlayerId = pOwner->GetId();
     }
 
     const auto* pFormIdComponent = aRegistry.try_get<FormIdComponent>(aEntity);
