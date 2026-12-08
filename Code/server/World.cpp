@@ -24,6 +24,12 @@
 
 World::World()
 {
+    // Clients send 0 for "no actor" in several messages (a spell's caster, a hit's attacker, a spell's desired
+    // target), so no actor may get entity 0: its spells on other players lost their caster and were never applied.
+    // This entity holds the id and never gets a component.
+    [[maybe_unused]] const entt::entity cReservedNullId = create();
+    assert(entt::to_integral(cReservedNullId) == 0);
+
     ctx().emplace<CharacterService>(*this, m_dispatcher);
     ctx().emplace<PlayerService>(*this, m_dispatcher);
     ctx().emplace<CalendarService>(*this, m_dispatcher);

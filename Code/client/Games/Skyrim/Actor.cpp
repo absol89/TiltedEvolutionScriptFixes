@@ -1452,9 +1452,25 @@ bool HookDisarmEffectCheck(void** apArgs)
     auto* pTarget = static_cast<MagicTarget*>(apArgs[0]);
     Actor* pTargetActor = pTarget ? pTarget->GetTargetAsActor() : nullptr;
 
-    s_allowEssentialDisarm = pTargetActor && pTargetActor->IsPvpDisarmedBy(static_cast<Actor*>(apArgs[1]));
+    Actor* pCaster = static_cast<Actor*>(apArgs[1]);
+    s_allowEssentialDisarm = pTargetActor && pTargetActor->IsPvpDisarmedBy(pCaster);
+    const bool cIsPvp = s_allowEssentialDisarm;
     const bool cResult = RealDisarmEffectCheck(apArgs);
     s_allowEssentialDisarm = false;
+
+    // The check passes only if the victim's level is at most the effect's magnitude (after the caster's perks), and
+    // the victim needs a drawn weapon in the right hand. A refusal shows no message to either player, so it goes in the log.
+    // Offsets of the check's arguments, from the 1.7.104 disassembly: magnitude at 0x10, result at 0x2C (2: too powerful).
+    if (cIsPvp)
+    {
+        const auto* pArgs = reinterpret_cast<const uint8_t*>(apArgs);
+        const float cMagnitude = *reinterpret_cast<const float*>(pArgs + 0x10);
+        const int32_t cCheckResult = *reinterpret_cast<const int32_t*>(pArgs + 0x2C);
+        spdlog::info("[DisarmDiag] check by {:X} on the local player: {}, level {}, magnitude {:.1f}, result {}{}", pCaster ? pCaster->formID : 0,
+                     cResult ? "passed" : "refused", pTargetActor->GetLevel(), cMagnitude, cCheckResult,
+                     cCheckResult == 2 ? " (level above magnitude)" : "");
+    }
+
     return cResult;
 }
 
