@@ -228,9 +228,15 @@ bool TP_MAKE_THISCALL(HookAddTarget, MagicTarget, MagicTarget::AddTargetData& ar
             return false;
         }
 
+        // A script effect that isn't detrimental is a mod looking at who's around the player (a follower framework's
+        // delegate spell, a few times a second), not an attack. The other clients may not even have that mod.
+        // Campfire's Follower Delegate Spell is such a cloak, forwarded it would run a follower script on the other player.
+        const bool cIsHarmlessScript = arData.pEffectItem->pEffectSetting->eArchetype == EffectArchetypes::ArchetypeID::kScript &&
+                                       !arData.pEffectItem->pEffectSetting->IsDetrimental();
+
         // The wearer's client is the one that knows how long the cloak lasts, a concentration cloak only lives on as
         // long as it's being cast there. So it decides on the hits, and the copy's cloak is ignored on the victim's client.
-        if (IsCloakHit(arData) && arData.pCaster->GetExtension()->IsLocalPlayer() && World::Get().GetServerSettings().PvpEnabled)
+        if (IsCloakHit(arData) && !cIsHarmlessScript && arData.pCaster->GetExtension()->IsLocalPlayer() && World::Get().GetServerSettings().PvpEnabled)
         {
             addTargetEvent.IsPvpForwarded = true;
             DamageDiagnostics::OnSpellHitSent(pTargetActor, arData.pCaster, arData.pSpell->GetName(), arData.pEffectItem->pEffectSetting->formID, arData.fMagnitude);
@@ -249,10 +255,6 @@ bool TP_MAKE_THISCALL(HookAddTarget, MagicTarget, MagicTarget::AddTargetData& ar
             return false;
         }
 
-        // A script effect that isn't detrimental is a mod looking at who's around the player (a follower framework's
-        // delegate spell, a few times a second), not an attack. The other clients may not even have that mod.
-        const bool cIsHarmlessScript = arData.pEffectItem->pEffectSetting->eArchetype == EffectArchetypes::ArchetypeID::kScript &&
-                                       !arData.pEffectItem->pEffectSetting->IsDetrimental();
         if (arData.pCaster->GetExtension()->IsLocalPlayer() && IsSelfCastAreaAttack(arData) && !IsChanneledParalysis(arData) && !cIsHarmlessScript)
         {
             addTargetEvent.IsPvpForwarded = true;
