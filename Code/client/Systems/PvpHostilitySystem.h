@@ -26,4 +26,6 @@ void Update(float aDelta) noexcept;
 bool AreHostile(Actor* apA, Actor* apB) noexcept;
 // The remote players the local player is hostile with. Main thread.
 bool IsHostileWith(uint32_t aPlayerId) noexcept;
+// Whether the local player is hostile with anyone. Main thread.
+bool HasAnyHostility() noexcept;
 } // namespace PvpHostilitySystem

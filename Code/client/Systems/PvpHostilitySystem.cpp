@@ -243,4 +243,9 @@ bool IsHostileWith(uint32_t aPlayerId) noexcept
 {
     return s_hostilities.contains(aPlayerId);
 }
+
+bool HasAnyHostility() noexcept
+{
+    return !s_hostilities.empty();
+}
 } // namespace PvpHostilitySystem

@@ -33,6 +33,7 @@ protected:
     void SendSummonsAtEnemyPlayer(const HitEvent& acEvent) const noexcept;
     void SendSummonsAt(Actor* apEnemy) const noexcept;
     void RunSummonTargetUpdates(const float acDelta) const noexcept;
+    void RunSummonRetargeting(const float acDelta) const noexcept;
 
 private:
     World& m_world;
