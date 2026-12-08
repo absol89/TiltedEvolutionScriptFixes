@@ -21,6 +21,8 @@
 #include <Events/DropItemEvent.h>
 #include <Events/ReferencePickUpEvent.h>
 #include <Events/MountEvent.h>
+#include <Events/DismountEvent.h>
+#include <Misc/MountInteraction.h>
 #include <Events/DialogueEvent.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Events/HitEvent.h>
@@ -32,6 +34,7 @@
 
 #include <Games/TES.h>
 #include <World.h>
+#include <Services/CharacterService.h>
 #include <Services/PapyrusService.h>
 
 #include <Forms/ActorValueInfo.h>
@@ -353,7 +356,7 @@ void Actor::SetWeaponDrawnEx(bool aDraw) noexcept
     }
 }
 
-static thread_local bool s_execInitPackage = false;
+thread_local bool s_execInitPackage = false;
 
 void Actor::SetPackage(TESPackage* apPackage) noexcept
 {
@@ -1585,10 +1588,35 @@ uint64_t TP_MAKE_THISCALL(HookProcessResponse, void, DialogueItem* apVoice, Acto
 
 bool TP_MAKE_THISCALL(HookInitiateMountPackage, Actor, Actor* apMount)
 {
+    // The server tells every client who rides what. Taking over a ridden mount would steal the reins from its rider.
+    if (apMount && apThis->GetExtension()->IsLocal() && World::Get().GetCharacterService().IsMountOccupiedByOther(apMount->formID, apThis->formID))
+    {
+        spdlog::info("Mount {:X} is already ridden, {:X} cannot mount it", apMount->formID, apThis->formID);
+        return false;
+    }
+
     if (apMount && apThis->GetExtension()->IsLocal())
         World::Get().GetRunner().Trigger(MountEvent(apThis->formID, apMount->formID));
 
     return TiltedPhoques::ThisCall(RealInitiateMountPackage, apThis, apMount);
+}
+
+TP_THIS_FUNCTION(TEndInteraction, void, RefrInteraction, bool aUnk);
+static TEndInteraction* RealEndInteraction = nullptr;
+
+// Every engine path that removes the interaction between a rider and its mount ends here (41539), not only the normal
+// dismount (38696), so this is where the rider gets off. The engine clears both handles inside, so they are read first.
+void TP_MAKE_THISCALL(HookEndInteraction, RefrInteraction, bool aUnk)
+{
+    if (const auto* pInteraction = Cast<MountInteraction>(apThis))
+    {
+        Actor* pRider = Cast<Actor>(TESObjectREFR::GetByHandle(pInteraction->hRider));
+        Actor* pMount = Cast<Actor>(TESObjectREFR::GetByHandle(pInteraction->hMount));
+        if (pRider && pMount && pRider->GetExtension()->IsLocal())
+            World::Get().GetRunner().Trigger(DismountEvent(pRider->formID, pMount->formID));
+    }
+
+    TiltedPhoques::ThisCall(RealEndInteraction, apThis, aUnk);
 }
 
 TP_THIS_FUNCTION(TUnequipObject, void, Actor, void* apUnk1, TESBoundObject* apObject, int32_t aUnk2, void* apUnk3);
@@ -1724,6 +1752,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         POINTER_SKYRIMSE(TUpdateDetectionState, s_updateDetectionState, 42704);
         POINTER_SKYRIMSE(TProcessResponse, s_processResponse, 39643);
         POINTER_SKYRIMSE(TInitiateMountPackage, s_initiateMountPackage, 37905);
+        POINTER_SKYRIMSE(TEndInteraction, s_endInteraction, 41539);
         POINTER_SKYRIMSE(TUnequipObject, s_unequipObject, 37975);
         POINTER_SKYRIMSE(TSpeakSoundFunction, s_speakSoundFunction, 37542);
         POINTER_SKYRIMSE(TAddDeathItems, addDeathItems, 37198);
@@ -1759,6 +1788,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealUpdateDetectionState = s_updateDetectionState.Get();
         RealProcessResponse = s_processResponse.Get();
         RealInitiateMountPackage = s_initiateMountPackage.Get();
+        RealEndInteraction = s_endInteraction.Get();
         RealUnequipObject = s_unequipObject.Get();
         RealSpeakSoundFunction = s_speakSoundFunction.Get();
         RealAddDeathItems = addDeathItems.Get();
@@ -1791,6 +1821,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealUpdateDetectionState, HookUpdateDetectionState);
         TP_HOOK(&RealProcessResponse, HookProcessResponse);
         TP_HOOK(&RealInitiateMountPackage, HookInitiateMountPackage);
+        TP_HOOK(&RealEndInteraction, HookEndInteraction);
         TP_HOOK(&RealUnequipObject, HookUnequipObject);
         TP_HOOK(&RealSpeakSoundFunction, HookSpeakSoundFunction);
         TP_HOOK(&RealAddDeathItems, HookAddDeathItems);
