@@ -10,6 +10,7 @@
 #include <Forms/TESObjectCELL.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -104,6 +105,65 @@ bool s_initialized = false;
 IVPrecision4* s_pApi = nullptr;
 
 std::string DescribeRef(TESObjectREFR* apRef);
+
+// AttackCollision::HasHitRef(ObjectRefHandle) in Precision 2.0.6 (the build with this file size), at this RVA. Precision
+// drops a contact when the attack collision already has the target in its hit list, which for actors never expires
+// until the collision is removed. Hooked to log its answers for synced targets, it changes nothing.
+constexpr uintmax_t kPrecision206FileSize = 1333760;
+constexpr uintptr_t kHasHitRefRva = 0x3D080;
+// AttackCollision::GetHitNPCCount reads this field.
+constexpr size_t kHitNpcCountOffset = 0xBC;
+
+using THasHitRef = bool (*)(void* apCollision, uint32_t aHandle);
+THasHitRef s_realHasHitRef = nullptr;
+
+struct HitRefQuery
+{
+    std::chrono::steady_clock::time_point Time{};
+    void* pCollision = nullptr;
+    uint32_t Handle = 0;
+    bool Result = false;
+    uint32_t NpcHits = 0;
+};
+std::mutex s_hitRefLock;
+std::vector<HitRefQuery> s_newHitRefQueries;
+std::vector<HitRefQuery> s_loggedHitRefQueries;
+
+bool HookHasHitRef(void* apCollision, uint32_t aHandle)
+{
+    const bool cResult = s_realHasHitRef(apCollision, aHandle);
+
+    HitRefQuery query{};
+    query.Time = std::chrono::steady_clock::now();
+    query.pCollision = apCollision;
+    query.Handle = aHandle;
+    query.Result = cResult;
+    query.NpcHits = apCollision ? *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(apCollision) + kHitNpcCountOffset) : 0;
+
+    std::lock_guard _(s_hitRefLock);
+    if (s_newHitRefQueries.size() < 512)
+        s_newHitRefQueries.push_back(query);
+    return cResult;
+}
+
+void HookPrecisionHasHitRef(HMODULE ahPrecision)
+{
+    char path[MAX_PATH]{};
+    if (!GetModuleFileNameA(ahPrecision, path, MAX_PATH))
+        return;
+
+    std::error_code error;
+    const uintmax_t cSize = std::filesystem::file_size(path, error);
+    if (error || cSize != kPrecision206FileSize)
+    {
+        spdlog::info("[PrecisionDiag] Precision.dll is {} bytes, not 2.0.6, hit list logging off", error ? 0 : cSize);
+        return;
+    }
+
+    s_realHasHitRef = reinterpret_cast<THasHitRef>(reinterpret_cast<uintptr_t>(ahPrecision) + kHasHitRefRva);
+    TP_HOOK_IMMEDIATE(&s_realHasHitRef, &HookHasHitRef);
+    spdlog::info("[PrecisionDiag] hit list logging on");
+}
 
 using Clock = std::chrono::steady_clock;
 // The same attacker, target and layer touching again within this window is not logged again (a swing makes contacts
@@ -254,6 +314,35 @@ std::string DescribeFilterInputs(Actor* apAttacker, Actor* apTarget)
                        (apTarget->flags2 & kInKillMove) != 0, cGhost);
 }
 
+// Logs what HasHitRef answered about synced targets: true means the contact was dropped as already hit.
+void FlushHitRefQueries()
+{
+    std::vector<HitRefQuery> queries;
+    {
+        std::lock_guard _(s_hitRefLock);
+        queries.swap(s_newHitRefQueries);
+    }
+
+    const auto cNow = std::chrono::steady_clock::now();
+    std::erase_if(s_loggedHitRefQueries, [cNow](const HitRefQuery& acQuery) { return cNow - acQuery.Time > std::chrono::milliseconds(500); });
+
+    for (const HitRefQuery& cQuery : queries)
+    {
+        const bool cRepeated = std::any_of(s_loggedHitRefQueries.begin(), s_loggedHitRefQueries.end(), [&cQuery](const HitRefQuery& acLogged)
+                                           { return acLogged.pCollision == cQuery.pCollision && acLogged.Handle == cQuery.Handle && acLogged.Result == cQuery.Result; });
+        if (cRepeated)
+            continue;
+
+        Actor* pTarget = Cast<Actor>(TESObjectREFR::GetByHandle(cQuery.Handle));
+        if (!pTarget || !pTarget->GetExtension() || !pTarget->GetExtension()->IsRemote())
+            continue;
+
+        s_loggedHitRefQueries.push_back(cQuery);
+        spdlog::info("[PrecisionDiag] hit list: collision {} asked about {} (handle {:X}): {}, NPC hits on this collision {}", fmt::ptr(cQuery.pCollision), DescribeRef(pTarget),
+                     cQuery.Handle, cQuery.Result ? "ALREADY HIT, contact dropped" : "not hit yet", cQuery.NpcHits);
+    }
+}
+
 void FlushContacts()
 {
     std::vector<Contact> contacts;
@@ -317,7 +406,10 @@ void Update() noexcept
     if (s_initialized)
     {
         if (s_pApi)
+        {
             FlushContacts();
+            FlushHitRefQueries();
+        }
         return;
     }
     s_initialized = true;
@@ -339,6 +431,8 @@ void Update() noexcept
         spdlog::warn("[PrecisionDiag] Precision didn't give out its V4 API");
         return;
     }
+
+    HookPrecisionHasHitRef(hPrecision);
 
     const uint8_t cResult = s_pApi->AddPreHitCallback(kPluginHandle, TPreHitCallback(&OnPreHit));
     const uint8_t cContactResult = s_pApi->AddContactListenerCallback(kPluginHandle, TContactListenerCallback(&OnContact));
