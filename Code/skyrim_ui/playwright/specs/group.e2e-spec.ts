@@ -122,8 +122,8 @@ test.describe('Group', () => {
     const member = page.locator('.member-list tbody tr');
     await expect(member).toHaveCount(1);
     await expect(member.locator('td').nth(0)).toHaveText(`${player.level}`);
-    await expect(member.locator('td').nth(1)).toHaveText(player.name);
-    await expect(member.locator('td').nth(2)).toHaveText(player.cellName);
+    await expect(member.getByRole('cell', { name: player.name, exact: true })).toBeVisible();
+    await expect(member.getByRole('cell', { name: player.cellName, exact: true })).toBeVisible();
     await member.getByRole('button', { name: 'Kick', exact: true }).click();
     await expect(member).toHaveCount(0);
 
