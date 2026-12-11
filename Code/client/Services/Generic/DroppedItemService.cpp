@@ -165,6 +165,9 @@ void DroppedItemService::OnDropItemResponse(const DropItemResponse& acMessage) n
     }
 
     pItem->ServerId = acMessage.ServerId;
+#if !IS_MASTER
+    spdlog::debug("Registered drop {:X}, ref {:X}, base {:X}", pItem->ServerId, pItem->FormId, pItem->BaseFormId);
+#endif
 
     if (pItem->IsPickedUpBeforeRegistration)
     {
@@ -198,6 +201,9 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
         item.FormId = pReference->formID;
         item.BaseFormId = pReference->baseForm->formID;
         item.ServerId = data.ServerId;
+#if !IS_MASTER
+        spdlog::debug("Spawned drop {:X}, ref {:X}, base {:X}, count {}", item.ServerId, item.FormId, item.BaseFormId, data.Item.Count);
+#endif
         item.IsAtRest = data.IsAtRest;
         item.TargetTransform = data.Transform;
 
@@ -254,6 +260,9 @@ void DroppedItemService::OnNotifyDroppedItemsRemove(const NotifyDroppedItemsRemo
     for (const uint32_t serverId : acMessage.ServerIds)
     {
         TrackedItem* pItem = FindByServerId(serverId);
+#if !IS_MASTER
+        spdlog::debug("Received removal for drop {:X}, tracked {}", serverId, pItem != nullptr);
+#endif
         if (!pItem)
             continue;
 
@@ -340,6 +349,9 @@ void DroppedItemService::SendPickUp(const TrackedItem& acItem) const noexcept
     PickUpDroppedItemRequest request{};
     request.ServerId = acItem.ServerId;
 
+#if !IS_MASTER
+    spdlog::debug("Requesting pickup of drop {:X}, ref {:X}, base {:X}, early {}", acItem.ServerId, acItem.FormId, acItem.BaseFormId, acItem.IsPickedUpBeforeRegistration);
+#endif
     m_transport.Send(request);
 }
 
@@ -415,6 +427,9 @@ TESObjectREFR* DroppedItemService::GetReference(const TrackedItem& acItem) const
 void DroppedItemService::DeleteReference(const TrackedItem& acItem) const noexcept
 {
     TESObjectREFR* pReference = GetReference(acItem);
+#if !IS_MASTER
+    spdlog::debug("Deleting drop {:X}, ref {:X}, base {:X}, resolved {}", acItem.ServerId, acItem.FormId, acItem.BaseFormId, pReference != nullptr);
+#endif
     if (!pReference)
         return;
 

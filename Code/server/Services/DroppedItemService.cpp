@@ -148,6 +148,9 @@ void DroppedItemService::OnPickUpDroppedItem(const PacketEvent<PickUpDroppedItem
         return;
     }
 
+#if !IS_MASTER
+    spdlog::debug("Accepted pickup of drop {:X} by player {:X}", acMessage.Packet.ServerId, acMessage.pPlayer->GetId());
+#endif
     RemoveItem(entity, acMessage.pPlayer);
 }
 
