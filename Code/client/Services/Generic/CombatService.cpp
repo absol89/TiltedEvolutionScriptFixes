@@ -7,6 +7,7 @@
 #include <Systems/PvpHostilitySystem.h>
 #include <Messages/NotifyPvpAggression.h>
 #include <Systems/DamageDiagnostics.h>
+#include <Systems/PrecisionCompatibility.h>
 
 #include <Messages/ProjectileLaunchRequest.h>
 #include <Messages/NotifyProjectileLaunch.h>
@@ -51,6 +52,7 @@ void CombatService::OnUpdate(const UpdateEvent& acEvent) const noexcept
     RunSummonTargetUpdates(static_cast<float>(acEvent.Delta));
     RunSummonRetargeting(static_cast<float>(acEvent.Delta));
     DamageDiagnostics::Update();
+    PrecisionCompatibility::Update();
 }
 
 void CombatService::OnLocalComponentRemoved(entt::registry& aRegistry, entt::entity aEntity) const noexcept
