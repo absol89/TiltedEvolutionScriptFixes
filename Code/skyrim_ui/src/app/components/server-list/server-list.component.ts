@@ -111,15 +111,13 @@ export class ServerListComponent {
       combineLatestWith(this.favoriteServers, this.clientService.versionSet),
       map(([servers, favorites, clientVersion]) => {
         return servers.map(server => {
-          const shortVersion = this.getServerVersion(server);
-          const shortClientVersion = this.getClientVersion(clientVersion);
           return {
             ...server,
             hasPassword: server.pass,
             isFavorite: !!favorites[`${server.ip}:${server.port}`],
             isFull: server.player_count >= server.max_player_count,
-            shortVersion,
-            isCompatible: shortVersion === shortClientVersion,
+            shortVersion: this.shortVersion(server.version),
+            isCompatible: this.isCompatible(server, clientVersion),
           };
         });
       }),
@@ -180,9 +178,7 @@ export class ServerListComponent {
       }),
     );
 
-    this.clientVersion$ = this.clientService.versionSet.pipe(
-      map(version => version.split('-')[0]),
-    );
+    this.clientVersion$ = this.clientService.versionSet;
 
     // load favorite servers
     const favoriteServerList = JSON.parse(
@@ -323,12 +319,12 @@ export class ServerListComponent {
     );
   }
 
-  public getServerVersion(server: Server) {
-    return server.version.split('-')[0];
+  public shortVersion(version?: string | null): string {
+    return version?.split('-')[0] ?? '';
   }
 
-  public getClientVersion(version: string) {
-    return version.split('-')[0];
+  private isCompatible(server: Server, clientVersion: string): boolean {
+    return !!clientVersion && server.version === clientVersion;
   }
 
   private close() {
