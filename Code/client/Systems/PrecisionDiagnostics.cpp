@@ -193,6 +193,33 @@ bool InvolvesSync(Actor* apActor) noexcept
     return apActor && apActor->GetExtension() && (apActor->GetExtension()->IsRemote() || apActor->GetExtension()->IsLocalPlayer());
 }
 
+// What Precision's contact listener checks after its callbacks, in its order: the hostility and teammate checks only
+// while the attacker is in combat, then iframes (jump iframes: a humanoid whose controller is jumping or in the air can
+// only be hit on the upper body), then no damage to a target in a killmove.
+std::string DescribeFilterInputs(Actor* apAttacker, Actor* apTarget)
+{
+    if (!apAttacker || !apTarget)
+        return {};
+
+    TP_THIS_FUNCTION(TIsHostileToActor, bool, Actor, Actor*);
+    POINTER_SKYRIMSE(TIsHostileToActor, s_isHostileToActor, 37537);
+    const bool cHostile = TiltedPhoques::ThisCall(s_isHostileToActor, apTarget, apAttacker);
+
+    constexpr uint32_t kPlayerTeammate = 1u << 26; // Actor::boolBits (flags1)
+    constexpr uint32_t kInKillMove = 1u << 14;     // Actor::boolFlags (flags2)
+
+    std::string state = "no controller";
+    if (bhkCharacterController* pController = apTarget->currentProcess ? apTarget->currentProcess->GetCharController() : nullptr)
+        state = pController->currentState == bhkCharacterController::kOnGround ? "on ground"
+                : pController->currentState == bhkCharacterController::kJumping ? "JUMPING"
+                : pController->currentState == bhkCharacterController::kInAir   ? "IN AIR"
+                                                                               : fmt::format("state {}", static_cast<uint32_t>(pController->currentState));
+
+    return fmt::format(" | attacker in combat {}, target in combat {}, target hostile to attacker {}, target teammate {}, target {}, target in killmove {}",
+                       apAttacker->IsInCombat(), apTarget->IsInCombat(), cHostile, (apTarget->flags1 & kPlayerTeammate) != 0, state,
+                       (apTarget->flags2 & kInKillMove) != 0);
+}
+
 void FlushContacts()
 {
     std::vector<Contact> contacts;
@@ -217,8 +244,8 @@ void FlushContacts()
             continue;
 
         s_loggedContacts.push_back(cContact);
-        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {}", cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget),
-                     DescribeFilter(cContact.TargetFilter));
+        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {}{}", cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget),
+                     DescribeFilter(cContact.TargetFilter), DescribeFilterInputs(pAttacker, pTarget));
     }
 }
 

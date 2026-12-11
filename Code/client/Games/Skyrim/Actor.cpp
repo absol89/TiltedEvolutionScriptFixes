@@ -1695,7 +1695,16 @@ char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
         if (apThis->currentProcess)
         {
             if (auto* pController = apThis->currentProcess->GetCharController())
+            {
                 pController->UpdateStepTiming(aDeltaTime);
+
+                // This update is also where the controller finds the ground under it. Without it, a remote actor's
+                // controller keeps the state it last had, often in the air from its spawn or a jump, and Precision
+                // gives actors in the air jump iframes: only hits on the upper body land, so most swings at other
+                // players miss. The owner's client still runs its real state.
+                if (pController->currentState == bhkCharacterController::kJumping || pController->currentState == bhkCharacterController::kInAir)
+                    pController->currentState = bhkCharacterController::kOnGround;
+            }
         }
         return 0;
     }

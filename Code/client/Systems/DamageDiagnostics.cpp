@@ -301,8 +301,12 @@ std::string DescribeBody(Actor* apActor)
         const float cCy = position[1] * kHavokToGame - apActor->position.y;
         const float cCz = position[2] * kHavokToGame - apActor->position.z;
         const float cControllerOffset = std::sqrt(cCx * cCx + cCy * cCy + cCz * cCz);
-        controller = fmt::format("controller {:.0f} from ref (x {:+.0f}, y {:+.0f}, z {:+.0f}){}", cControllerOffset, cCx, cCy, cCz,
-                                 cControllerOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "");
+        const char* cpState = pController->currentState == bhkCharacterController::kOnGround ? "on ground"
+                              : pController->currentState == bhkCharacterController::kJumping ? "JUMPING"
+                              : pController->currentState == bhkCharacterController::kInAir   ? "IN AIR"
+                                                                                               : "other";
+        controller = fmt::format("controller {:.0f} from ref (x {:+.0f}, y {:+.0f}, z {:+.0f}){}, {} (state {})", cControllerOffset, cCx, cCy, cCz,
+                                 cControllerOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", cpState, static_cast<uint32_t>(pController->currentState));
     }
 
     return fmt::format("3D {:.0f} from ref{}, {}{}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", controller,
