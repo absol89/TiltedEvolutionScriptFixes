@@ -88,10 +88,7 @@ struct Inventory
 
         bool IsExtraDataEquals(const Entry& acRhs) const noexcept
         {
-            // TODO: the whole server side state thing is very flawed
-            // since many of these things can and will change, like poison id or charge
-            // or the fact that the enchant id can be temp
-            return ExtraCharge == acRhs.ExtraCharge && ExtraEnchantId == acRhs.ExtraEnchantId && ExtraEnchantCharge == acRhs.ExtraEnchantCharge && ExtraEnchantRemoveUnequip == acRhs.ExtraEnchantRemoveUnequip && ExtraHealth == acRhs.ExtraHealth && IsSamePoison(acRhs) &&
+            return ExtraCharge == acRhs.ExtraCharge && IsSameEnchantment(acRhs) && ExtraEnchantCharge == acRhs.ExtraEnchantCharge && ExtraEnchantRemoveUnequip == acRhs.ExtraEnchantRemoveUnequip && ExtraHealth == acRhs.ExtraHealth && IsSamePoison(acRhs) &&
                    ExtraPoisonCount == acRhs.ExtraPoisonCount && ExtraSoulLevel == acRhs.ExtraSoulLevel && ExtraWorn == acRhs.ExtraWorn && ExtraWornLeft == acRhs.ExtraWornLeft && IsQuestItem == acRhs.IsQuestItem;
         }
 
@@ -100,6 +97,16 @@ struct Inventory
             if (!PoisonData.Effects.empty() || !acRhs.PoisonData.Effects.empty())
                 return ExtraPoisonId.ModId == 0xFFFFFFFF && acRhs.ExtraPoisonId.ModId == 0xFFFFFFFF && PoisonData == acRhs.PoisonData;
             return ExtraPoisonId == acRhs.ExtraPoisonId;
+        }
+
+        bool IsSameEnchantment(const Entry& acRhs) const noexcept
+        {
+            // Each client recreates a crafted enchantment under its own temporary form ID.
+            if (ExtraEnchantId.ModId == 0xFFFFFFFF && acRhs.ExtraEnchantId.ModId == 0xFFFFFFFF &&
+                (!EnchantData.Effects.empty() || !acRhs.EnchantData.Effects.empty()))
+                return EnchantData.IsWeapon == acRhs.EnchantData.IsWeapon && EnchantData.Effects == acRhs.EnchantData.Effects;
+
+            return ExtraEnchantId == acRhs.ExtraEnchantId;
         }
 
         bool IsWorn() const noexcept { return ExtraWorn || ExtraWornLeft; }
