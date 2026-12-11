@@ -188,6 +188,7 @@ struct Contact
     float AttackLinearSpeed = 0.f;
     float AttackAngularSpeed = 0.f;
     float CurrentCapsuleLength = -1.f;
+    bool GaveSpeed = false;
 };
 std::mutex s_contactLock;
 std::vector<Contact> s_newContacts;
@@ -267,9 +268,33 @@ void OnContact(const ContactPointEvent& acEvent)
     contact.TargetFilter = FilterInfo(pTargetBody);
     contact.TargetNode = FindCollidableNodeName(pTargetBody);
     {
-        const auto* pVelocities = reinterpret_cast<const float*>(static_cast<uint8_t*>(pAttackBody) + 0x150 + 0xE0);
+        auto* pVelocities = reinterpret_cast<float*>(static_cast<uint8_t*>(pAttackBody) + 0x150 + 0xE0);
         contact.AttackLinearSpeed = std::sqrt(pVelocities[0] * pVelocities[0] + pVelocities[1] * pVelocities[1] + pVelocities[2] * pVelocities[2]);
         contact.AttackAngularSpeed = std::sqrt(pVelocities[4] * pVelocities[4] + pVelocities[5] * pVelocities[5] + pVelocities[6] * pVelocities[6]);
+
+        // Right after this callback Precision drops the contact if the weapon's point velocity is zero (and the
+        // hand's body has none either). The attack collider's velocity often reads zero against synced targets,
+        // so most swings at them were dropped although the weapon was in their body. A contact of a local
+        // attacker's weapon with a remote actor gets a small velocity from the attacker towards the target.
+        Actor* pAttackerActor = pAttacker ? Cast<Actor>(pAttacker) : nullptr;
+        ActorExtension* pAttackerExtension = pAttackerActor ? pAttackerActor->GetExtension() : nullptr;
+        ActorExtension* pTargetExtension = pTargetActor->GetExtension();
+        if (pAttackerExtension && pAttackerExtension->IsLocal() && pTargetExtension && pTargetExtension->IsRemote() && contact.AttackLinearSpeed < 1e-4f &&
+            contact.AttackAngularSpeed < 1e-4f)
+        {
+            float dx = pTargetActor->position.x - pAttackerActor->position.x;
+            float dy = pTargetActor->position.y - pAttackerActor->position.y;
+            const float cLength = std::sqrt(dx * dx + dy * dy);
+            if (cLength > 1.f)
+            {
+                // Havok units per second, a slow swing.
+                constexpr float kSpeed = 1.f;
+                pVelocities[0] = dx / cLength * kSpeed;
+                pVelocities[1] = dy / cLength * kSpeed;
+                pVelocities[2] = 0.f;
+                contact.GaveSpeed = true;
+            }
+        }
     }
     if (Actor* pAttackerActor = pAttacker ? Cast<Actor>(pAttacker) : nullptr)
     {
@@ -389,9 +414,9 @@ void FlushContacts()
                               : cContact.TargetState == bhkCharacterController::kInAir   ? "IN AIR"
                               : cContact.TargetState < 0                                 ? "no controller"
                                                                                          : "other";
-        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact, weapon speed {:.2f} (spin {:.2f}), attack collision length {:.0f}{}",
+        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact, weapon speed {:.2f} (spin {:.2f}){}, attack collision length {:.0f}{}",
                      cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget), DescribeFilter(cContact.TargetFilter), cContact.TargetNode, cpState,
-                     cContact.AttackLinearSpeed, cContact.AttackAngularSpeed, cContact.CurrentCapsuleLength, DescribeFilterInputs(pAttacker, pTarget));
+                     cContact.AttackLinearSpeed, cContact.AttackAngularSpeed, cContact.GaveSpeed ? " GIVEN SPEED" : "", cContact.CurrentCapsuleLength, DescribeFilterInputs(pAttacker, pTarget));
     }
 }
 
