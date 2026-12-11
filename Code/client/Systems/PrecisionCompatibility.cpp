@@ -5,8 +5,6 @@
 #include <Actor.h>
 #include <PlayerCharacter.h>
 #include <Games/ActorExtension.h>
-#include <AI/AIProcess.h>
-#include <Havok/bhkCharacterController.h>
 
 #include <cmath>
 #include <functional>
@@ -120,17 +118,6 @@ void OnContact(const ContactPointEvent& acEvent)
     if (!pAttackerExtension || !pTargetExtension)
         return;
     const bool cTargetIsRemote = pTargetExtension->IsRemote();
-
-    // Jump iframes: a remote target's controller is put back on the ground, see HookActorProcess. Moving it to its
-    // synced position can flag it in the air again after that update.
-    if (cTargetIsRemote)
-    {
-        if (bhkCharacterController* pController = pTarget->currentProcess ? pTarget->currentProcess->GetCharController() : nullptr)
-        {
-            if (pController->currentState == bhkCharacterController::kJumping || pController->currentState == bhkCharacterController::kInAir)
-                pController->currentState = bhkCharacterController::kOnGround;
-        }
-    }
 
     // Zero velocity: only the hits that this client decides, a local attacker's, and of those the ones at another
     // client's actor or by the local player.
