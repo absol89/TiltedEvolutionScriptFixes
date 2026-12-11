@@ -1,5 +1,6 @@
 #include <Services/DroppedItemService.h>
 
+#include <BranchInfo.h>
 #include <GameServer.h>
 #include <World.h>
 #include <Components.h>

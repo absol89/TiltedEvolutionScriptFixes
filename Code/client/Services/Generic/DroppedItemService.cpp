@@ -1,5 +1,6 @@
 #include <Services/DroppedItemService.h>
 
+#include <BranchInfo.h>
 #include <World.h>
 
 #include <Events/UpdateEvent.h>
@@ -350,7 +351,8 @@ void DroppedItemService::SendPickUp(const TrackedItem& acItem) const noexcept
     request.ServerId = acItem.ServerId;
 
 #if !IS_MASTER
-    spdlog::debug("Requesting pickup of drop {:X}, ref {:X}, base {:X}, early {}", acItem.ServerId, acItem.FormId, acItem.BaseFormId, acItem.IsPickedUpBeforeRegistration);
+    spdlog::debug("Requesting pickup of drop {:X}, ref {:X}, base {:X}, early {}",
+        acItem.ServerId, acItem.FormId, acItem.BaseFormId, acItem.IsPickedUpBeforeRegistration);
 #endif
     m_transport.Send(request);
 }
