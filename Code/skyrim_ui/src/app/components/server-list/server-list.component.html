@@ -118,7 +118,9 @@
                 (sorted)="sortPing($event)"
               ></app-order>
             </div>
-            <div style="width: 5em">{{ clientVersion$ | async }}</div>
+            <div style="width: 5em" [attr.title]="clientVersion$ | async">
+              {{ shortVersion(clientVersion$ | async) }}
+            </div>
             <div style="width: 6em">
               {{ 'COMPONENT.SERVER_LIST.TABLE_HEADERS.FAVORITE' | transloco }}
               <app-order
@@ -161,6 +163,7 @@
             </div>
             <div
               style="width: 5em"
+              [attr.title]="server.version"
               [ngClass]="
                 server.isCompatible
                   ? 'server-compatible'
