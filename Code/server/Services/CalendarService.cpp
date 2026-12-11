@@ -74,22 +74,13 @@ void CalendarService::OnPlayerJoin(const PlayerJoinEvent& acEvent) noexcept
 
 bool CalendarService::SetTime(int aHours, int aMinutes, float aScale) noexcept
 {
-    m_dateTime.m_timeModel.TimeScale = aScale;
+    if (!m_dateTime.SetTime(aHours, aMinutes, aScale))
+        return false;
 
-    if (aHours >= 0 && aHours <= 23 && aMinutes >= 0 && aMinutes <= 59)
-    {
-        // encode time as skyrim time
-        auto minutes = static_cast<float>(aMinutes) * 0.17f;
-        minutes = floor(minutes * 100) / 1000;
-        m_dateTime.m_timeModel.Time = static_cast<float>(aHours) + minutes;
-        spdlog::info("[TimeSkipDiag] SetTime {}:{} scale {} -> server time {}", aHours, aMinutes, aScale, m_dateTime.m_timeModel.Time);
-
-        SendTimeResync();
-
-        GameServer::Get()->GetWorld().GetScriptService().HandleSetTime(aHours, aMinutes, aScale);
-        return true;
-    }
-    return false;
+    spdlog::info("[TimeSkipDiag] SetTime {}:{} scale {} -> server time {}", aHours, aMinutes, aScale, m_dateTime.m_timeModel.Time);
+    SendTimeResync();
+    GameServer::Get()->GetWorld().GetScriptService().HandleSetTime(aHours, aMinutes, aScale);
+    return true;
 }
 
 bool CalendarService::SetDate(int aDay, int aMonth, float aYear) noexcept
@@ -180,11 +171,7 @@ void CalendarService::SendTimeResync() noexcept
 
 CalendarService::TTime CalendarService::GetTime() const noexcept
 {
-    const auto hour = floor(m_dateTime.m_timeModel.Time);
-    const auto minutes = (m_dateTime.m_timeModel.Time - hour) / 17.f;
-
-    const auto flatMinutes = static_cast<int>(ceil((minutes * 100.f) * 10.f));
-    return {static_cast<int>(hour), flatMinutes};
+    return m_dateTime.GetTime();
 }
 
 CalendarService::TTime CalendarService::GetRealTime() noexcept

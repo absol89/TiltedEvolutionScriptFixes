@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <encoding/Structs/TimeModel.h>
 
 struct DateTime
@@ -13,6 +14,8 @@ struct DateTime
     {}
 
     bool operator==(const DateTime& other) const;
+    [[nodiscard]] bool SetTime(int aHours, int aMinutes, float aScale) noexcept;
+    [[nodiscard]] std::pair<int, int> GetTime() const noexcept;
     void Update(uint64_t aDeltaTick);
     // Advances the clock by a number of game hours, rolling over days, months and years.
     void AddHours(float aHours);

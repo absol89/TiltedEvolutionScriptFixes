@@ -13,6 +13,27 @@ uint32_t DateTime::GetNumberOfDaysByMonthIndex(int aIndex)
     return cDayLengthArray[aIndex % 12];
 }
 
+bool DateTime::SetTime(int aHours, int aMinutes, float aScale) noexcept
+{
+    if (aHours < 0 || aHours >= 24 || aMinutes < 0 || aMinutes >= 60)
+        return false;
+
+    m_timeModel.Time = static_cast<float>(aHours * 60 + aMinutes) / 60.f;
+    m_timeModel.TimeScale = aScale;
+    return true;
+}
+
+std::pair<int, int> DateTime::GetTime() const noexcept
+{
+    // Use the same float boundary as SetTime. Multiplying back by 60 can
+    // land just below a whole minute, but the clock must never round ahead.
+    int minutes = static_cast<int>(std::round(m_timeModel.Time * 60.f));
+    if (static_cast<float>(minutes) / 60.f > m_timeModel.Time)
+        --minutes;
+
+    return {minutes / 60, minutes % 60};
+}
+
 void DateTime::Update(uint64_t aDeltaTick)
 {
     AddHours(GetDeltaTime(aDeltaTick));
