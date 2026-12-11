@@ -11,6 +11,7 @@
 #include <Components.h>
 #include <NetImmerse/NiNode.h>
 #include <AI/AIProcess.h>
+#include <Havok/bhkCharacterController.h>
 
 #include <algorithm>
 #include <cmath>
@@ -284,9 +285,27 @@ std::string DescribeBody(Actor* apActor)
     const float cDy = cRoot.y - apActor->position.y;
     const float cDz = cRoot.z - apActor->position.z;
     const float cOffset = std::sqrt(cDx * cDx + cDy * cDy + cDz * cDz);
-    const bool cHasController = apActor->currentProcess && apActor->currentProcess->GetCharController();
+    bhkCharacterController* pController = apActor->currentProcess ? apActor->currentProcess->GetCharController() : nullptr;
 
-    return fmt::format("3D {:.0f} from ref{}, {}{}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", cHasController ? "controller" : "NO CONTROLLER",
+    // Where the physics has the character controller, which spells' aim and the game's own melee checks collide with.
+    std::string controller = "NO CONTROLLER";
+    if (pController)
+    {
+        // bhkCharacterController::GetPositionImpl(hkVector4&, bool applyCenterOffset), vtable slot 2, in Havok units.
+        using TGetPosition = void(__fastcall*)(bhkCharacterController*, float*, bool);
+        alignas(16) float position[4]{};
+        (*reinterpret_cast<TGetPosition**>(pController))[2](pController, position, false);
+
+        constexpr float kHavokToGame = 1.f / 0.0142875f;
+        const float cCx = position[0] * kHavokToGame - apActor->position.x;
+        const float cCy = position[1] * kHavokToGame - apActor->position.y;
+        const float cCz = position[2] * kHavokToGame - apActor->position.z;
+        const float cControllerOffset = std::sqrt(cCx * cCx + cCy * cCy + cCz * cCz);
+        controller = fmt::format("controller {:.0f} from ref (x {:+.0f}, y {:+.0f}, z {:+.0f}){}", cControllerOffset, cCx, cCy, cCz,
+                                 cControllerOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "");
+    }
+
+    return fmt::format("3D {:.0f} from ref{}, {}{}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", controller,
                        PrecisionDiagnostics::DescribeTarget(apActor));
 }
 
