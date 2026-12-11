@@ -11,7 +11,9 @@ struct Actor;
  * multiplayer, swings at other players' characters and the NPCs another client runs mostly miss while they stand still,
  * although Precision's debug drawing shows their colliders in place. This tells apart a contact that Precision never
  * reports (no "[PrecisionDiag] pre-hit" line) from one that it reports but the game then refuses (a pre-hit line followed
- * by a [MeleeDiag] miss). Lines start with "[PrecisionDiag]". Does nothing when Precision isn't loaded, and changes no hit.
+ * by a [MeleeDiag] miss). "[PrecisionDiag] contact" lines show the weapon touching an actor in the physics step, before
+ * Precision's own filters (hostility, teammates, iframes), so a contact without a pre-hit was dropped by those filters and
+ * no contact at all means the physics never let the bodies touch. Lines start with "[PrecisionDiag]". Does nothing when Precision isn't loaded, and changes no hit.
  */
 namespace PrecisionDiagnostics
 {
