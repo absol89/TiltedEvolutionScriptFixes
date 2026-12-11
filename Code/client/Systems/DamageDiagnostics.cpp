@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Systems/DamageDiagnostics.h>
+#include <Systems/PrecisionDiagnostics.h>
 
 #include <World.h>
 #include <Actor.h>
@@ -285,7 +286,8 @@ std::string DescribeBody(Actor* apActor)
     const float cOffset = std::sqrt(cDx * cDx + cDy * cDy + cDz * cDz);
     const bool cHasController = apActor->currentProcess && apActor->currentProcess->GetCharController();
 
-    return fmt::format("3D {:.0f} from ref{}, {}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", cHasController ? "controller" : "NO CONTROLLER");
+    return fmt::format("3D {:.0f} from ref{}, {}{}", cOffset, cOffset > kOffset3DFlag ? " (OUT OF PLACE)" : "", cHasController ? "controller" : "NO CONTROLLER",
+                       PrecisionDiagnostics::DescribeTarget(apActor));
 }
 
 std::vector<SwingCandidate> FindSwingCandidates(Actor* apAttacker)
@@ -440,6 +442,8 @@ void OnMeleeHitOutsideSwing(Actor* apAttacker, Actor* apHittee) noexcept
 
 void Update() noexcept
 {
+    PrecisionDiagnostics::Update();
+
     const auto cNow = Clock::now();
     std::lock_guard _(s_lock);
 
