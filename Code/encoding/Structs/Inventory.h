@@ -15,6 +15,7 @@ struct Inventory
         int32_t Duration{};
         float RawCost{};
         GameId EffectId{};
+        bool operator==(const EffectItem&) const noexcept = default;
 
         void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
         void Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept;
@@ -61,11 +62,18 @@ struct Inventory
 
         bool IsExtraDataEquals(const Entry& acRhs) const noexcept
         {
-            // TODO: the whole server side state thing is very flawed
-            // since many of these things can and will change, like poison id or charge
-            // or the fact that the enchant id can be temp
-            return ExtraCharge == acRhs.ExtraCharge && ExtraEnchantId == acRhs.ExtraEnchantId && ExtraEnchantCharge == acRhs.ExtraEnchantCharge && ExtraEnchantRemoveUnequip == acRhs.ExtraEnchantRemoveUnequip && ExtraHealth == acRhs.ExtraHealth && ExtraPoisonId == acRhs.ExtraPoisonId &&
+            return ExtraCharge == acRhs.ExtraCharge && IsSameEnchantment(acRhs) && ExtraEnchantCharge == acRhs.ExtraEnchantCharge && ExtraEnchantRemoveUnequip == acRhs.ExtraEnchantRemoveUnequip && ExtraHealth == acRhs.ExtraHealth && ExtraPoisonId == acRhs.ExtraPoisonId &&
                    ExtraPoisonCount == acRhs.ExtraPoisonCount && ExtraSoulLevel == acRhs.ExtraSoulLevel && ExtraWorn == acRhs.ExtraWorn && ExtraWornLeft == acRhs.ExtraWornLeft && IsQuestItem == acRhs.IsQuestItem;
+        }
+
+        bool IsSameEnchantment(const Entry& acRhs) const noexcept
+        {
+            // Each client recreates a crafted enchantment under its own temporary form ID.
+            if (ExtraEnchantId.ModId == 0xFFFFFFFF && acRhs.ExtraEnchantId.ModId == 0xFFFFFFFF &&
+                (!EnchantData.Effects.empty() || !acRhs.EnchantData.Effects.empty()))
+                return EnchantData.IsWeapon == acRhs.EnchantData.IsWeapon && EnchantData.Effects == acRhs.EnchantData.Effects;
+
+            return ExtraEnchantId == acRhs.ExtraEnchantId;
         }
 
         bool IsWorn() const noexcept { return ExtraWorn || ExtraWornLeft; }
