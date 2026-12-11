@@ -118,6 +118,9 @@ struct Contact
     uint32_t TargetId = 0;
     uint32_t AttackFilter = 0;
     uint32_t TargetFilter = 0;
+    // The bone of the target's cloned skeleton that was touched, and the target's controller state at that moment.
+    std::string TargetNode;
+    int32_t TargetState = -1;
 };
 std::mutex s_contactLock;
 std::vector<Contact> s_newContacts;
@@ -126,6 +129,18 @@ std::vector<Contact> s_loggedContacts;
 uint32_t FilterInfo(void* apBody) noexcept
 {
     return *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(apBody) + kFilterInfoOffset);
+}
+
+// TESHavokUtilities::FindCollidableObject, the node of a collidable. NiObjectNET::name (a BSFixedString) is at 0x10.
+std::string FindCollidableNodeName(void* apBody) noexcept
+{
+    using TFindCollidableObject = void*(void*);
+    POINTER_SKYRIMSE(TFindCollidableObject, s_findCollidableObject, 15870);
+    void* pNode = s_findCollidableObject.Get()(static_cast<uint8_t*>(apBody) + kCollidableOffset);
+    if (!pNode)
+        return "?";
+    const char* cpName = *reinterpret_cast<const char**>(static_cast<uint8_t*>(pNode) + 0x10);
+    return cpName ? cpName : "?";
 }
 
 TESObjectREFR* FindCollidableRef(void* apBody) noexcept
@@ -172,7 +187,8 @@ void OnContact(const ContactPointEvent& acEvent)
     void* pTargetBody = cAttackA ? pBodyB : pBodyA;
 
     TESObjectREFR* pTarget = FindCollidableRef(pTargetBody);
-    if (!pTarget || !Cast<Actor>(pTarget))
+    Actor* pTargetActor = pTarget ? Cast<Actor>(pTarget) : nullptr;
+    if (!pTargetActor)
         return;
     TESObjectREFR* pAttacker = FindCollidableRef(pAttackBody);
 
@@ -182,9 +198,22 @@ void OnContact(const ContactPointEvent& acEvent)
     contact.TargetId = pTarget->formID;
     contact.AttackFilter = FilterInfo(pAttackBody);
     contact.TargetFilter = FilterInfo(pTargetBody);
+    contact.TargetNode = FindCollidableNodeName(pTargetBody);
+    if (bhkCharacterController* pController = pTargetActor->currentProcess ? pTargetActor->currentProcess->GetCharController() : nullptr)
+    {
+        contact.TargetState = static_cast<int32_t>(pController->currentState);
+
+        // Precision checks the target's jump iframes right after this callback. Moving a remote actor to its synced
+        // position can flag its controller as in the air again after Actor::Update put it on the ground, so it is put
+        // back on the ground here too. Logged with the state it had.
+        ActorExtension* pExtension = pTargetActor->GetExtension();
+        if (pExtension && pExtension->IsRemote() &&
+            (pController->currentState == bhkCharacterController::kJumping || pController->currentState == bhkCharacterController::kInAir))
+            pController->currentState = bhkCharacterController::kOnGround;
+    }
 
     std::lock_guard _(s_contactLock);
-    if (s_newContacts.size() < 256)
+    if (s_newContacts.size() < 512)
         s_newContacts.push_back(contact);
 }
 
@@ -215,9 +244,14 @@ std::string DescribeFilterInputs(Actor* apAttacker, Actor* apTarget)
                 : pController->currentState == bhkCharacterController::kInAir   ? "IN AIR"
                                                                                : fmt::format("state {}", static_cast<uint32_t>(pController->currentState));
 
-    return fmt::format(" | attacker in combat {}, target in combat {}, target hostile to attacker {}, target teammate {}, target {}, target in killmove {}",
+    // Actor::IsGhost: Precision gives ghosts iframes, no hit lands on them.
+    TP_THIS_FUNCTION(TIsGhost, bool, Actor);
+    POINTER_SKYRIMSE(TIsGhost, s_isGhost, 37275);
+    const bool cGhost = TiltedPhoques::ThisCall(s_isGhost, apTarget);
+
+    return fmt::format(" | attacker in combat {}, target in combat {}, target hostile to attacker {}, target teammate {}, target {} now, target in killmove {}, target ghost {}",
                        apAttacker->IsInCombat(), apTarget->IsInCombat(), cHostile, (apTarget->flags1 & kPlayerTeammate) != 0, state,
-                       (apTarget->flags2 & kInKillMove) != 0);
+                       (apTarget->flags2 & kInKillMove) != 0, cGhost);
 }
 
 void FlushContacts()
@@ -234,7 +268,7 @@ void FlushContacts()
     for (const Contact& cContact : contacts)
     {
         const bool cRepeated = std::any_of(s_loggedContacts.begin(), s_loggedContacts.end(), [&cContact](const Contact& acLogged)
-                                           { return acLogged.AttackerId == cContact.AttackerId && acLogged.TargetId == cContact.TargetId && (acLogged.TargetFilter & 0x7F) == (cContact.TargetFilter & 0x7F); });
+                                           { return acLogged.AttackerId == cContact.AttackerId && acLogged.TargetId == cContact.TargetId && acLogged.TargetNode == cContact.TargetNode; });
         if (cRepeated)
             continue;
 
@@ -244,8 +278,13 @@ void FlushContacts()
             continue;
 
         s_loggedContacts.push_back(cContact);
-        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {}{}", cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget),
-                     DescribeFilter(cContact.TargetFilter), DescribeFilterInputs(pAttacker, pTarget));
+        const char* cpState = cContact.TargetState == bhkCharacterController::kOnGround ? "on ground"
+                              : cContact.TargetState == bhkCharacterController::kJumping ? "JUMPING"
+                              : cContact.TargetState == bhkCharacterController::kInAir   ? "IN AIR"
+                              : cContact.TargetState < 0                                 ? "no controller"
+                                                                                         : "other";
+        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact{}", cContact.AttackerId, DescribeFilter(cContact.AttackFilter),
+                     DescribeRef(pTarget), DescribeFilter(cContact.TargetFilter), cContact.TargetNode, cpState, DescribeFilterInputs(pAttacker, pTarget));
     }
 }
 
