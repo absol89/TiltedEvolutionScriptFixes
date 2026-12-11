@@ -15,6 +15,7 @@
 #include <cmath>
 #include <functional>
 #include <mutex>
+#include <unordered_map>
 
 namespace PrecisionDiagnostics
 {
@@ -50,13 +51,19 @@ struct ActorHandle
 
 using TPreHitCallback = std::function<PreHitCallbackReturn(const PrecisionHitData&)>;
 
-// RE::hkpContactPointEvent, only the two bodies are read (hkpCollisionEvent::bodies at 0x08 and 0x10).
+// RE::hkpContactPointEvent, only the two bodies (hkpCollisionEvent::bodies at 0x08 and 0x10) and the contact point
+// (0x28, an hkContactPoint whose position is its first hkVector4) are read.
 struct ContactPointEvent
 {
     uint32_t Source;
     uint32_t Pad04;
     void* pBodies[2];
+    void* pContactMgr;
+    uint32_t Type;
+    uint32_t Pad24;
+    const float* pContactPoint;
 };
+static_assert(offsetof(ContactPointEvent, pContactPoint) == 0x28);
 using TContactListenerCallback = std::function<void(const ContactPointEvent&)>;
 
 // hkpRigidBody: the collidable is at 0x20 (hkpWorldObject::collidable) and its collision filter info at 0x20 + 0x24 + 0x08.
@@ -104,6 +111,8 @@ using TRequestPluginAPI = void* (*)(uint8_t);
 
 bool s_initialized = false;
 IVPrecision4* s_pApi = nullptr;
+// Precision's internals are hooked (2.0.6 only): contacts get the step that dropped them.
+bool s_hooksOn = false;
 
 std::string DescribeRef(TESObjectREFR* apRef);
 
@@ -130,9 +139,60 @@ std::mutex s_hitRefLock;
 std::vector<HitRefQuery> s_newHitRefQueries;
 std::vector<HitRefQuery> s_loggedHitRefQueries;
 
+// What ContactListener::ContactPointCallback (RVA 0x44BC0 in 2.0.6) checks between the contact listener callbacks and
+// AttackCollision::HasHitRef, for an attack body touching an actor, read from the 2.0.6 binary and its PDB:
+//  1. the attack body's user data (the attacker) must be a Character, else the contact is dropped;
+//  2. PrecisionHandler::GetAttackCollision(attacker handle, node of the attack body) must find a collision, else dropped;
+//  3. that collision must not be recoiling (AttackCollision::bIsRecoiling), else dropped;
+//  4. the attack body's point velocity at the contact (linear + angular x (contact - center of mass)) must not be
+//     zero within 0.001; if it is, GetParentNodePointVelocity on the attack node is used, and zero again drops it;
+//  5. weapon-weapon and weapon-projectile contacts go to their own callbacks (not an actor body, not logged here);
+//  6. an attacker touching its own body is dropped.
+// The contact callback records the contact's inputs and parks it per thread, then the hooks below fill in what
+// Precision saw, and the contact is logged with the step that stopped it.
+constexpr uintptr_t kGetAttackCollisionRva = 0x65680;      // PrecisionHandler::GetAttackCollision(ActorHandle, NiAVObject*)
+constexpr uintptr_t kGetParentNodePointVelocityRva = 0x46F00; // GetParentNodePointVelocity(hkVector4&, NiAVObject*, const hkVector4&)
+// AttackCollision::bIsRecoiling (2.0.6 PDB).
+constexpr size_t kIsRecoilingOffset = 0x64;
+// hkpRigidBody (hkpEntity::motion at 0x150): center of mass at 0x1C0, linear velocity at 0x230, angular at 0x240.
+constexpr size_t kCenterOfMassOffset = 0x1C0;
+constexpr size_t kLinearVelocityOffset = 0x230;
+constexpr size_t kAngularVelocityOffset = 0x240;
+// Precision's zero test for the point velocity.
+constexpr float kZeroVelocity = 0.001f;
+
+using TGetAttackCollision = void** (*)(void* apHandler, void** apResult, uint32_t aActorHandle, void* apNode);
+TGetAttackCollision s_realGetAttackCollision = nullptr;
+using TGetParentNodePointVelocity = float* (*)(float* apResult, void* apNode, const float* apPoint);
+TGetParentNodePointVelocity s_realGetParentNodePointVelocity = nullptr;
+thread_local int s_parentVelocityDepth = 0;
+
+void OnHasHitRefForPending(uint32_t aHandle, bool aResult) noexcept;
+void OnGetAttackCollisionForPending(void* apNode, void* apCollision) noexcept;
+void OnParentVelocityForPending(const float* apVelocity) noexcept;
+
+void** HookGetAttackCollision(void* apHandler, void** apResult, uint32_t aActorHandle, void* apNode)
+{
+    void** pResult = s_realGetAttackCollision(apHandler, apResult, aActorHandle, apNode);
+    OnGetAttackCollisionForPending(apNode, pResult ? pResult[0] : nullptr);
+    return pResult;
+}
+
+// Recursive in Precision (it walks up to the first parent with a collision object), only the outermost answer counts.
+float* HookGetParentNodePointVelocity(float* apResult, void* apNode, const float* apPoint)
+{
+    ++s_parentVelocityDepth;
+    float* pResult = s_realGetParentNodePointVelocity(apResult, apNode, apPoint);
+    --s_parentVelocityDepth;
+    if (s_parentVelocityDepth == 0)
+        OnParentVelocityForPending(pResult);
+    return pResult;
+}
+
 bool HookHasHitRef(void* apCollision, uint32_t aHandle)
 {
     const bool cResult = s_realHasHitRef(apCollision, aHandle);
+    OnHasHitRefForPending(aHandle, cResult);
 
     HitRefQuery query{};
     query.Time = std::chrono::steady_clock::now();
@@ -161,9 +221,15 @@ void HookPrecisionHasHitRef(HMODULE ahPrecision)
         return;
     }
 
-    s_realHasHitRef = reinterpret_cast<THasHitRef>(reinterpret_cast<uintptr_t>(ahPrecision) + kHasHitRefRva);
+    const uintptr_t cBase = reinterpret_cast<uintptr_t>(ahPrecision);
+    s_realHasHitRef = reinterpret_cast<THasHitRef>(cBase + kHasHitRefRva);
     TP_HOOK_IMMEDIATE(&s_realHasHitRef, &HookHasHitRef);
-    spdlog::info("[PrecisionDiag] hit list logging on");
+    s_realGetAttackCollision = reinterpret_cast<TGetAttackCollision>(cBase + kGetAttackCollisionRva);
+    TP_HOOK_IMMEDIATE(&s_realGetAttackCollision, &HookGetAttackCollision);
+    s_realGetParentNodePointVelocity = reinterpret_cast<TGetParentNodePointVelocity>(cBase + kGetParentNodePointVelocityRva);
+    TP_HOOK_IMMEDIATE(&s_realGetParentNodePointVelocity, &HookGetParentNodePointVelocity);
+    s_hooksOn = true;
+    spdlog::info("[PrecisionDiag] hit list and drop step logging on");
 }
 
 using Clock = std::chrono::steady_clock;
@@ -189,10 +255,116 @@ struct Contact
     float AttackAngularSpeed = 0.f;
     float CurrentCapsuleLength = -1.f;
     bool GaveSpeed = false;
+
+    // What Precision's own checks saw, filled in by the hooks (see the list above HookGetAttackCollision).
+    uint32_t TargetHandle = 0;
+    void* pAttackNode = nullptr;
+    bool AttackerIsCharacter = false;
+    bool SelfHit = false;
+    // The point velocity at the contact as Precision computes it, after the speed given above.
+    float PointSpeed = 0.f;
+    bool CollisionLookedUp = false;
+    bool CollisionNodeMatched = false;
+    bool CollisionFound = false;
+    bool CollisionRecoiling = false;
+    bool ParentVelocityAsked = false;
+    float ParentSpeed = 0.f;
+    bool HitListAsked = false;
+    bool HitListAlreadyHit = false;
+    // The step that stopped the contact, as logged.
+    std::string Verdict;
 };
 std::mutex s_contactLock;
 std::vector<Contact> s_newContacts;
 std::vector<Contact> s_loggedContacts;
+// The contact each physics thread is going through Precision's checks with, keyed by thread id.
+std::unordered_map<uint32_t, Contact> s_pendingContacts;
+// A parked contact whose checks didn't finish (no further call seen) is logged after this long.
+constexpr auto kPendingTimeout = std::chrono::milliseconds(200);
+
+float Length3(const float* apVector) noexcept
+{
+    return std::sqrt(apVector[0] * apVector[0] + apVector[1] * apVector[1] + apVector[2] * apVector[2]);
+}
+
+bool IsZeroVelocity(const float* apVector) noexcept
+{
+    return std::abs(apVector[0]) <= kZeroVelocity && std::abs(apVector[1]) <= kZeroVelocity && std::abs(apVector[2]) <= kZeroVelocity;
+}
+
+// The step of Precision's checks that stopped the contact, in Precision's order.
+std::string DescribeVerdict(const Contact& acContact)
+{
+    if (!s_hooksOn)
+        return {};
+    if (!acContact.AttackerIsCharacter)
+        return "DROPPED: attacker is not a Character";
+    if (!acContact.CollisionLookedUp)
+        return "DROPPED before the attack collision lookup (no lookup seen)";
+    if (!acContact.CollisionFound)
+        return fmt::format("DROPPED: no attack collision for the touching body{}", acContact.CollisionNodeMatched ? "" : " (lookup node differs from the body's node)");
+    if (acContact.CollisionRecoiling)
+        return "DROPPED: attack collision is recoiling";
+    if (acContact.ParentVelocityAsked && acContact.ParentSpeed <= kZeroVelocity)
+        return fmt::format("DROPPED: weapon point velocity zero ({:.4f}) and parent node velocity zero ({:.4f})", acContact.PointSpeed, acContact.ParentSpeed);
+    if (acContact.SelfHit)
+        return "DROPPED: attacker touched its own body";
+    const std::string cVelocity = acContact.ParentVelocityAsked ? fmt::format("point velocity {:.4f}, parent node velocity {:.4f}", acContact.PointSpeed, acContact.ParentSpeed)
+                                                                : fmt::format("point velocity {:.4f}", acContact.PointSpeed);
+    if (!acContact.HitListAsked)
+        return fmt::format("DROPPED after the velocity check, before the hit list ({}; no hit list query seen)", cVelocity);
+    return fmt::format("passed to the hit list: {} ({})", acContact.HitListAlreadyHit ? "already hit" : "NOT HIT YET, hit goes on", cVelocity);
+}
+
+// Moves the calling thread's parked contact to the log queue. Holds s_contactLock.
+void FinishPendingLocked(uint32_t aThreadId) noexcept
+{
+    auto it = s_pendingContacts.find(aThreadId);
+    if (it == s_pendingContacts.end())
+        return;
+    if (s_newContacts.size() < 512)
+        s_newContacts.push_back(std::move(it->second));
+    s_pendingContacts.erase(it);
+}
+
+void OnGetAttackCollisionForPending(void* apNode, void* apCollision) noexcept
+{
+    std::lock_guard _(s_contactLock);
+    auto it = s_pendingContacts.find(GetCurrentThreadId());
+    if (it == s_pendingContacts.end() || it->second.CollisionLookedUp)
+        return;
+    Contact& contact = it->second;
+    contact.CollisionLookedUp = true;
+    contact.CollisionNodeMatched = apNode == contact.pAttackNode;
+    contact.CollisionFound = apCollision != nullptr;
+    contact.CollisionRecoiling = apCollision && *(static_cast<uint8_t*>(apCollision) + kIsRecoilingOffset) != 0;
+    if (!contact.CollisionFound || contact.CollisionRecoiling)
+        FinishPendingLocked(GetCurrentThreadId());
+}
+
+void OnParentVelocityForPending(const float* apVelocity) noexcept
+{
+    std::lock_guard _(s_contactLock);
+    auto it = s_pendingContacts.find(GetCurrentThreadId());
+    if (it == s_pendingContacts.end() || !it->second.CollisionLookedUp || it->second.ParentVelocityAsked)
+        return;
+    Contact& contact = it->second;
+    contact.ParentVelocityAsked = true;
+    contact.ParentSpeed = apVelocity ? Length3(apVelocity) : 0.f;
+    if (!apVelocity || IsZeroVelocity(apVelocity))
+        FinishPendingLocked(GetCurrentThreadId());
+}
+
+void OnHasHitRefForPending(uint32_t aHandle, bool aResult) noexcept
+{
+    std::lock_guard _(s_contactLock);
+    auto it = s_pendingContacts.find(GetCurrentThreadId());
+    if (it == s_pendingContacts.end() || it->second.TargetHandle != aHandle)
+        return;
+    it->second.HitListAsked = true;
+    it->second.HitListAlreadyHit = aResult;
+    FinishPendingLocked(GetCurrentThreadId());
+}
 
 uint32_t FilterInfo(void* apBody) noexcept
 {
@@ -200,11 +372,16 @@ uint32_t FilterInfo(void* apBody) noexcept
 }
 
 // TESHavokUtilities::FindCollidableObject, the node of a collidable. NiObjectNET::name (a BSFixedString) is at 0x10.
-std::string FindCollidableNodeName(void* apBody) noexcept
+void* FindCollidableObjectNode(void* apBody) noexcept
 {
     using TFindCollidableObject = void*(void*);
     POINTER_SKYRIMSE(TFindCollidableObject, s_findCollidableObject, 15870);
-    void* pNode = s_findCollidableObject.Get()(static_cast<uint8_t*>(apBody) + kCollidableOffset);
+    return s_findCollidableObject.Get()(static_cast<uint8_t*>(apBody) + kCollidableOffset);
+}
+
+std::string FindCollidableNodeName(void* apBody) noexcept
+{
+    void* pNode = FindCollidableObjectNode(apBody);
     if (!pNode)
         return "?";
     const char* cpName = *reinterpret_cast<const char**>(static_cast<uint8_t*>(pNode) + 0x10);
@@ -314,9 +491,34 @@ void OnContact(const ContactPointEvent& acEvent)
             pController->currentState = bhkCharacterController::kOnGround;
     }
 
+    // The inputs of Precision's own checks (see the list above HookGetAttackCollision).
+    contact.TargetHandle = pTarget->GetHandle().handle.iBits;
+    contact.pAttackNode = FindCollidableObjectNode(pAttackBody);
+    contact.AttackerIsCharacter = pAttacker && Cast<Actor>(pAttacker) != nullptr;
+    contact.SelfHit = pAttacker == pTarget;
+    if (acEvent.pContactPoint)
+    {
+        const auto* pBody = static_cast<const uint8_t*>(pAttackBody);
+        const auto* pLinear = reinterpret_cast<const float*>(pBody + kLinearVelocityOffset);
+        const auto* pAngular = reinterpret_cast<const float*>(pBody + kAngularVelocityOffset);
+        const auto* pCenter = reinterpret_cast<const float*>(pBody + kCenterOfMassOffset);
+        const float cArm[3] = {acEvent.pContactPoint[0] - pCenter[0], acEvent.pContactPoint[1] - pCenter[1], acEvent.pContactPoint[2] - pCenter[2]};
+        const float cPoint[3] = {pLinear[0] + pAngular[1] * cArm[2] - pAngular[2] * cArm[1], pLinear[1] + pAngular[2] * cArm[0] - pAngular[0] * cArm[2],
+                                 pLinear[2] + pAngular[0] * cArm[1] - pAngular[1] * cArm[0]};
+        contact.PointSpeed = Length3(cPoint);
+    }
+
     std::lock_guard _(s_contactLock);
-    if (s_newContacts.size() < 512)
-        s_newContacts.push_back(contact);
+    const uint32_t cThreadId = GetCurrentThreadId();
+    // A contact still parked on this thread got no further call from Precision.
+    FinishPendingLocked(cThreadId);
+    if (!s_hooksOn || !contact.AttackerIsCharacter)
+    {
+        if (s_newContacts.size() < 512)
+            s_newContacts.push_back(std::move(contact));
+        return;
+    }
+    s_pendingContacts[cThreadId] = std::move(contact);
 }
 
 bool InvolvesSync(Actor* apActor) noexcept
@@ -387,19 +589,36 @@ void FlushHitRefQueries()
 
 void FlushContacts()
 {
+    const auto cNow = Clock::now();
     std::vector<Contact> contacts;
     {
         std::lock_guard _(s_contactLock);
+        for (auto it = s_pendingContacts.begin(); it != s_pendingContacts.end();)
+        {
+            if (cNow - it->second.Time > kPendingTimeout)
+            {
+                if (s_newContacts.size() < 512)
+                    s_newContacts.push_back(std::move(it->second));
+                it = s_pendingContacts.erase(it);
+            }
+            else
+                ++it;
+        }
         contacts.swap(s_newContacts);
     }
 
-    const auto cNow = Clock::now();
     std::erase_if(s_loggedContacts, [cNow](const Contact& acContact) { return cNow - acContact.Time > kRepeatedContactWindow; });
 
-    for (const Contact& cContact : contacts)
+    for (Contact& contact : contacts)
     {
+        // A contact is logged again within the window when Precision's checks ended differently for it.
+        contact.Verdict = DescribeVerdict(contact);
+        const Contact& cContact = contact;
         const bool cRepeated = std::any_of(s_loggedContacts.begin(), s_loggedContacts.end(), [&cContact](const Contact& acLogged)
-                                           { return acLogged.AttackerId == cContact.AttackerId && acLogged.TargetId == cContact.TargetId && acLogged.TargetNode == cContact.TargetNode; });
+                                           {
+                                               return acLogged.AttackerId == cContact.AttackerId && acLogged.TargetId == cContact.TargetId && acLogged.TargetNode == cContact.TargetNode &&
+                                                      acLogged.Verdict == cContact.Verdict;
+                                           });
         if (cRepeated)
             continue;
 
@@ -414,9 +633,10 @@ void FlushContacts()
                               : cContact.TargetState == bhkCharacterController::kInAir   ? "IN AIR"
                               : cContact.TargetState < 0                                 ? "no controller"
                                                                                          : "other";
-        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact, weapon speed {:.2f} (spin {:.2f}){}, attack collision length {:.0f}{}",
+        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact, weapon speed {:.2f} (spin {:.2f}){}, attack collision length {:.0f}{}{}{}",
                      cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget), DescribeFilter(cContact.TargetFilter), cContact.TargetNode, cpState,
-                     cContact.AttackLinearSpeed, cContact.AttackAngularSpeed, cContact.GaveSpeed ? " GIVEN SPEED" : "", cContact.CurrentCapsuleLength, DescribeFilterInputs(pAttacker, pTarget));
+                     cContact.AttackLinearSpeed, cContact.AttackAngularSpeed, cContact.GaveSpeed ? " GIVEN SPEED" : "", cContact.CurrentCapsuleLength, DescribeFilterInputs(pAttacker, pTarget),
+                     cContact.Verdict.empty() ? "" : " | precision: ", cContact.Verdict);
     }
 }
 
