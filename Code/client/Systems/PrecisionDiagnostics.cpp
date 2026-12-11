@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <mutex>
 
@@ -77,7 +78,7 @@ struct IVPrecision4
     virtual void RemovePostHitCallback() noexcept = 0;
     virtual void RemovePrePhysicsStepCallback() noexcept = 0;
     virtual void RemoveCollisionFilterComparisonCallback() noexcept = 0;
-    virtual void GetAttackCollisionCapsuleLength() noexcept = 0;
+    virtual float GetAttackCollisionCapsuleLength(ActorHandle aActorHandle, uint8_t aCollisionType) const noexcept = 0;
     // IVPrecision2
     virtual void AddWeaponWeaponCollisionCallback() noexcept = 0;
     virtual void RemoveWeaponWeaponCollisionCallback() noexcept = 0;
@@ -181,6 +182,12 @@ struct Contact
     // The bone of the target's cloned skeleton that was touched, and the target's controller state at that moment.
     std::string TargetNode;
     int32_t TargetState = -1;
+    // The attack body's speed (hkpRigidBody::motion at 0x150, linear velocity at +0xE0, angular at +0xF0) and the
+    // length of the attacker's current attack collision as Precision sees it (0: none). Precision drops a contact
+    // when the weapon's point velocity is zero, or when it finds no attack collision for the touching body.
+    float AttackLinearSpeed = 0.f;
+    float AttackAngularSpeed = 0.f;
+    float CurrentCapsuleLength = -1.f;
 };
 std::mutex s_contactLock;
 std::vector<Contact> s_newContacts;
@@ -259,6 +266,16 @@ void OnContact(const ContactPointEvent& acEvent)
     contact.AttackFilter = FilterInfo(pAttackBody);
     contact.TargetFilter = FilterInfo(pTargetBody);
     contact.TargetNode = FindCollidableNodeName(pTargetBody);
+    {
+        const auto* pVelocities = reinterpret_cast<const float*>(static_cast<uint8_t*>(pAttackBody) + 0x150 + 0xE0);
+        contact.AttackLinearSpeed = std::sqrt(pVelocities[0] * pVelocities[0] + pVelocities[1] * pVelocities[1] + pVelocities[2] * pVelocities[2]);
+        contact.AttackAngularSpeed = std::sqrt(pVelocities[4] * pVelocities[4] + pVelocities[5] * pVelocities[5] + pVelocities[6] * pVelocities[6]);
+    }
+    if (Actor* pAttackerActor = pAttacker ? Cast<Actor>(pAttacker) : nullptr)
+    {
+        constexpr uint8_t kCurrentCollision = 1; // RequestedAttackCollisionType::Current
+        contact.CurrentCapsuleLength = s_pApi->GetAttackCollisionCapsuleLength(ActorHandle{pAttackerActor->GetHandle().handle.iBits}, kCurrentCollision);
+    }
     if (bhkCharacterController* pController = pTargetActor->currentProcess ? pTargetActor->currentProcess->GetCharController() : nullptr)
     {
         contact.TargetState = static_cast<int32_t>(pController->currentState);
@@ -372,8 +389,9 @@ void FlushContacts()
                               : cContact.TargetState == bhkCharacterController::kInAir   ? "IN AIR"
                               : cContact.TargetState < 0                                 ? "no controller"
                                                                                          : "other";
-        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact{}", cContact.AttackerId, DescribeFilter(cContact.AttackFilter),
-                     DescribeRef(pTarget), DescribeFilter(cContact.TargetFilter), cContact.TargetNode, cpState, DescribeFilterInputs(pAttacker, pTarget));
+        spdlog::info("[PrecisionDiag] contact: {:X} ({}) touched {} on its {} bone \"{}\", controller {} at contact, weapon speed {:.2f} (spin {:.2f}), attack collision length {:.0f}{}",
+                     cContact.AttackerId, DescribeFilter(cContact.AttackFilter), DescribeRef(pTarget), DescribeFilter(cContact.TargetFilter), cContact.TargetNode, cpState,
+                     cContact.AttackLinearSpeed, cContact.AttackAngularSpeed, cContact.CurrentCapsuleLength, DescribeFilterInputs(pAttacker, pTarget));
     }
 }
 
