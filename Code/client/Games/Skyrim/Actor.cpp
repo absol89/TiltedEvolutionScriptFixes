@@ -1566,26 +1566,44 @@ void* TP_MAKE_THISCALL(HookDropObject, Actor, void* apResult, TESBoundObject* ap
     return pResult;
 }
 
+// The detection worker (42742) computes the score, builds a DetectionState (42760) and
+// publishes it (42704). Adjust the score before the engine records the last detected
+// position and time. Both the sneak meter and sneak attacks use a positive score.
+TP_THIS_FUNCTION(TCalculateDetection, void, Actor, Actor*, int32_t*, bool*, bool*, int32_t*, NiPoint3*, void*, void*, void*);
+static TCalculateDetection* RealCalculateDetection = nullptr;
+
+void TP_MAKE_THISCALL(HookCalculateDetection, Actor, Actor* apTarget, int32_t* apLevel, bool* apInView, bool* apHasLos,
+                      int32_t* apLosResult, NiPoint3* apPosition, void* apUnk8, void* apUnk9, void* apUnk10)
+{
+    TiltedPhoques::ThisCall(RealCalculateDetection, apThis, apTarget, apLevel, apInView, apHasLos, apLosResult, apPosition, apUnk8, apUnk9, apUnk10);
+
+    // Keep native detection (including sound) in every direction. In PvP a player
+    // cannot hide in plain sight just by raising their Sneak skill. The engine's
+    // in-view result already includes distance, occlusion and fDetectionViewCone.
+    if (*apLevel > 0 || !*apInView || apTarget != PlayerCharacter::Get())
+        return;
+
+    const auto* pObserver = apThis->GetExtension();
+    if (pObserver && pObserver->IsRemotePlayer() && World::Get().IsPvpEnabled() &&
+        apTarget->GetActorValue(ActorValueInfo::kInvisibility) <= 0.f)
+        *apLevel = 1;
+}
+
 TP_THIS_FUNCTION(TUpdateDetectionState, void, ActorKnowledge, void*);
 static TUpdateDetectionState* RealUpdateDetectionState = nullptr;
 
 void TP_MAKE_THISCALL(HookUpdateDetectionState, ActorKnowledge, void* apState)
 {
-    auto pOwner = TESObjectREFR::GetByHandle(apThis->hOwner);
-    auto pTarget = TESObjectREFR::GetByHandle(apThis->hTarget);
-
-    if (pOwner && pTarget)
+    // Co-op companions must not reveal the local player. In PvP the remote
+    // observer's state must reach both the native sneak meter and hit calculation.
+    auto* pTarget = TESObjectREFR::GetByHandle(apThis->hTarget);
+    if (pTarget && pTarget == PlayerCharacter::Get())
     {
-        auto pOwnerActor = Cast<Actor>(pOwner);
-        auto pTargetActor = Cast<Actor>(pTarget);
-        if (pOwnerActor && pTargetActor)
-        {
-            if (pOwnerActor->GetExtension()->IsRemotePlayer() && pTargetActor->GetExtension()->IsLocalPlayer())
-            {
-                spdlog::debug("Cancelling detection from remote player to local player, owner: {:X}, target: {:X}", pOwner->formID, pTarget->formID);
-                return;
-            }
-        }
+        auto* pReference = TESObjectREFR::GetByHandle(apThis->hOwner);
+        auto* pOwner = pReference ? Cast<Actor>(pReference) : nullptr;
+        const auto* pObserver = pOwner ? pOwner->GetExtension() : nullptr;
+        if (pObserver && pObserver->IsRemotePlayer() && !World::Get().IsPvpEnabled())
+            return;
     }
 
     return TiltedPhoques::ThisCall(RealUpdateDetectionState, apThis, apState);
@@ -1770,6 +1788,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         POINTER_SKYRIMSE(TIsHostileToActor, s_isHostileToActor, 37537);
         POINTER_SKYRIMSE(TCheckValidTarget, s_checkValidTarget, 38560);
         POINTER_SKYRIMSE(TApplyHazardToPlayer, s_applyHazardToPlayer, 43987);
+        POINTER_SKYRIMSE(TCalculateDetection, s_calculateDetection, 37774);
         POINTER_SKYRIMSE(TUpdateDetectionState, s_updateDetectionState, 42704);
         POINTER_SKYRIMSE(TProcessResponse, s_processResponse, 39643);
         POINTER_SKYRIMSE(TInitiateMountPackage, s_initiateMountPackage, 37905);
@@ -1806,6 +1825,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealIsHostileToActor = s_isHostileToActor.Get();
         RealCheckValidTarget = s_checkValidTarget.Get();
         RealApplyHazardToPlayer = s_applyHazardToPlayer.Get();
+        RealCalculateDetection = s_calculateDetection.Get();
         RealUpdateDetectionState = s_updateDetectionState.Get();
         RealProcessResponse = s_processResponse.Get();
         RealInitiateMountPackage = s_initiateMountPackage.Get();
@@ -1839,6 +1859,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealIsHostileToActor, HookIsHostileToActor);
         TP_HOOK(&RealCheckValidTarget, HookCheckValidTarget);
         TP_HOOK(&RealApplyHazardToPlayer, HookApplyHazardToPlayer);
+        TP_HOOK(&RealCalculateDetection, HookCalculateDetection);
         TP_HOOK(&RealUpdateDetectionState, HookUpdateDetectionState);
         TP_HOOK(&RealProcessResponse, HookProcessResponse);
         TP_HOOK(&RealInitiateMountPackage, HookInitiateMountPackage);

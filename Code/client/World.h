@@ -13,6 +13,7 @@
 #include <Systems/ModSystem.h>
 
 #include <Structs/ServerSettings.h>
+#include <atomic>
 
 struct World : entt::registry
 {
@@ -41,7 +42,14 @@ struct World : entt::registry
     auto& GetDispatcher() noexcept { return m_dispatcher; }
 
     const ServerSettings& GetServerSettings() const noexcept { return m_serverSettings; }
-    void SetServerSettings(ServerSettings aServerSettings) noexcept { m_serverSettings = aServerSettings; }
+    void SetServerSettings(ServerSettings aServerSettings) noexcept
+    {
+        m_serverSettings = aServerSettings;
+        m_pvpEnabled.store(aServerSettings.PvpEnabled, std::memory_order_relaxed);
+    }
+
+    // Detection workers can run while the main thread replaces the server settings.
+    [[nodiscard]] bool IsPvpEnabled() const noexcept { return m_pvpEnabled.load(std::memory_order_relaxed); }
 
     [[nodiscard]] uint64_t GetTick() const noexcept;
 
@@ -54,6 +62,7 @@ private:
     TransportService m_transport;
     ModSystem m_modSystem;
     ServerSettings m_serverSettings{};
+    std::atomic_bool m_pvpEnabled{false};
 
     std::chrono::high_resolution_clock::time_point m_lastFrameTime;
 };
