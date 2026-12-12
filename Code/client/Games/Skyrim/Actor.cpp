@@ -1,5 +1,4 @@
 #include <Games/References.h>
-#include <cmath>
 #include <cstring>
 #include <Systems/PartyDamageSystem.h>
 #include <Systems/PvpHostilitySystem.h>
@@ -1088,7 +1087,7 @@ constexpr size_t kTargetHandle = 0x1C;
 constexpr size_t kWeapon = 0x30; // TESObjectWEAP*
 constexpr size_t kTotalDamage = 0x50;
 constexpr size_t kPhysicalDamage = 0x54; // total damage before the target's armor and block
-constexpr size_t kSneakAttackBonus = 0x6C; // the multiplier already in kPhysicalDamage when kSneakAttack is set
+constexpr size_t kSneakAttackBonus = 0x70; // 44016 applies perk entry 0x12 here before setting the sneak flag
 constexpr size_t kFlags = 0x80;
 constexpr uint32_t kSneakAttack = 1u << 11;
 // Flags the armor and block step reads: bash, power attack, left hand.
@@ -1151,33 +1150,19 @@ bool TP_MAKE_THISCALL(HookHitFrameHandle, void, Actor* apActor, const BSFixedStr
     return cResult;
 }
 
-// Players have no detection AI, and a remote player's copy isn't allowed to detect the local player either (see
-// HookUpdateDetectionState), so the game takes every hit from a sneaking player on another player as a sneak attack,
-// even face to face. Count the attacker as seen when the victim faces them, within the cone NPCs see in, and has a
-// line of sight to them, unless they're invisible. This uses the body's heading, a third person camera can look
-// elsewhere.
+// The engine normally checks the observer's detection score (including sound)
+// before awarding a sneak bonus. A hit can arrive before the first detection
+// update or just after a turn. Check current sight for those hits only.
 static bool IsAttackerSeenByPlayer(Actor* apVictim, Actor* apAttacker) noexcept
 {
-    TP_THIS_FUNCTION(THasLineOfSight, bool, Actor, TESObjectREFR* apTarget, bool* apOutUnk);
-    POINTER_SKYRIMSE(THasLineOfSight, s_hasLineOfSight, 53829);
-
-    // Half of fDetectionViewCone (190), the cone an NPC sees in.
-    constexpr float kHalfViewCone = 95.f;
-
-    if (!apVictim || !apAttacker || apAttacker->GetActorValue(ActorValueInfo::kInvisibility) > 0.f)
+    if (apAttacker->GetActorValue(ActorValueInfo::kInvisibility) > 0.f)
         return false;
 
-    const float cDx = apAttacker->position.x - apVictim->position.x;
-    const float cDy = apAttacker->position.y - apVictim->position.y;
-    // Skyrim's heading is clockwise from north (+y), like atan2(x, y).
-    constexpr float kRadToDeg = 57.2957795f;
-    float angle = (std::atan2(cDx, cDy) - apVictim->rotation.z) * kRadToDeg;
-    angle = std::remainder(angle, 360.f);
-    if (std::abs(angle) > kHalfViewCone)
-        return false;
-
-    bool unk = false;
-    return TiltedPhoques::ThisCall(s_hasLineOfSight, apVictim, apAttacker, &unk);
+    // 53829 reads the remote actor's cached state. 37768 does the visibility
+    // check itself, using fDetectionViewCone when the angle is negative.
+    TP_THIS_FUNCTION(TCheckSight, int32_t, Actor, Actor*, float);
+    POINTER_SKYRIMSE(TCheckSight, s_checkSight, 37768);
+    return TiltedPhoques::ThisCall(s_checkSight, apVictim, apAttacker, -1.f) != 0;
 }
 
 // TODO: this is flawed, since it does not account for invulnerable actors
@@ -1246,7 +1231,7 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
                 const auto* pWeapon = At<TESObjectWEAP*>(pHitData, kWeapon);
                 float physicalDamage = At<float>(pHitData, kPhysicalDamage);
 
-                // A sneak attack on a player who can see the attacker, see IsAttackerSeenByPlayer().
+                // Only correct a bonus that survived the engine's own detection check.
                 const float cSneakBonus = At<float>(pHitData, kSneakAttackBonus);
                 if ((At<uint32_t>(pHitData, kFlags) & kSneakAttack) && cSneakBonus > 1.f && apHitter->GetExtension()->IsLocalPlayer() && IsAttackerSeenByPlayer(apThis, apHitter))
                 {
