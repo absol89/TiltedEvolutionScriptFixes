@@ -16,14 +16,12 @@ static constexpr char kMasterServerEndpoint[] =
     //"http://127.0.0.1:8000";
     "https://skyrim-reborn-list.skyrim-together.com";
 
-static Console::Setting bAnnounceServer{"LiveServices:bAnnounceServer", "Whether to list the server on the public server list", false};
-
 ServerListService::ServerListService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
     : m_world(aWorld)
     , m_updateConnection(aDispatcher.sink<UpdateEvent>().connect<&ServerListService::OnUpdate>(this))
     , m_nextAnnounce(std::chrono::seconds(0))
 {
-    if (!bAnnounceServer)
+    if (!GameServer::Get()->IsPublicServer())
         spdlog::warn("bAnnounceServer is set to false. The server will not show up as a public server. "
                      "If you are just playing with friends, this is probably what you want.");
 }
@@ -58,16 +56,19 @@ void ServerListService::Announce() noexcept
         auto* pServer = GameServer::Get();
         auto pc = static_cast<uint16_t>(m_world.GetPlayerManager().Count());
 
-        if (bAnnounceServer)
-            m_flags |= kIsPublic;
+        // Built from the current settings each time, so turning the server private or removing the password is announced too
+        const bool cIsPublic = pServer->IsPublicServer();
+        int32 flags = 0;
+        if (cIsPublic)
+            flags |= kIsPublic;
         if (pServer->IsPasswordProtected())
-            m_flags |= kHasPassword;
+            flags |= kHasPassword;
 
         const auto& cInfo = pServer->GetInfo();
 
         PostAnnouncement(cInfo.name, cInfo.desc, cInfo.icon_url, pServer->GetPort(), cInfo.tick_rate, pc,
-                         uMaxPlayerCount.value_as<uint16_t>(), cInfo.tagList, bAnnounceServer,
-                         pServer->IsPasswordProtected(), m_flags);
+                         uMaxPlayerCount.value_as<uint16_t>(), cInfo.tagList, cIsPublic,
+                         pServer->IsPasswordProtected(), flags);
     }).detach();
 }
 

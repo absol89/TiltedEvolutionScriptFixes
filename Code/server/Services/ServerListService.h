@@ -34,7 +34,6 @@ private:
     entt::scoped_connection m_playerLeaveConnection;
     mutable std::chrono::steady_clock::time_point m_nextAnnounce;
 
-    int32 m_flags = 0;
 
     enum
     {
