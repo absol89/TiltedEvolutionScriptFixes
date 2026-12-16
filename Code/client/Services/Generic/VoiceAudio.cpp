@@ -351,6 +351,22 @@ bool VoiceAudio::ListDevices(DeviceLists& aOutLists) noexcept
     for (ma_uint32 i = 0; i < playbackCount; ++i)
         aOutLists.Outputs.push_back(pPlayback[i].name);
 
+    // A saved microphone that was unplugged when voice started leaves capture off while the rest of voice runs, and Start()
+    // won't retry while the selection is unchanged. Refreshing the device list is the player's explicit retry: open it
+    // again once it's back. Only then, so a missing device isn't probed or logged every frame.
+    auto& impl = *m_pImpl;
+    // The Windows default and "no microphone" keep their existing behavior.
+    if (impl.Running && !impl.HasCapture && !impl.CaptureName.empty() && impl.CaptureName != kDefaultDeviceName)
+    {
+        const bool cIsListed = std::find(aOutLists.Inputs.begin(), aOutLists.Inputs.end(), impl.CaptureName) != aOutLists.Inputs.end();
+        if (cIsListed)
+        {
+            spdlog::info("Voice chat: input device \"{}\" is available again, starting capture", impl.CaptureName);
+            const String cName = impl.CaptureName;
+            impl.StartCapture(cName);
+        }
+    }
+
     return true;
 }
 
