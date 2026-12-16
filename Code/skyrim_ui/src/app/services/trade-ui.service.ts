@@ -83,6 +83,10 @@ export class TradeUiService implements OnDestroy {
   public readonly countdown$ = this.countdownSubject.asObservable();
   private countdownTimer?: Subscription;
   private countdownKey?: string;
+  private countdownDeadline = 0;
+  private countdownTotal = 0;
+  /** Monotonic, so a system clock change can't move the countdown. Replaceable in tests. */
+  public now: () => number = () => performance.now();
   public readonly categories = tradeCategories;
   private readonly categorySubject = new BehaviorSubject<TradeCategory>('all');
   public readonly category$ = this.categorySubject.asObservable();
@@ -281,21 +285,25 @@ export class TradeUiService implements OnDestroy {
     if (key === this.countdownKey) return;
     this.stopCountdown();
     this.countdownKey = key;
-    const deadline = Date.now() + state.countdownMs;
-    const emit = () => {
-      const remainingMs = Math.max(0, deadline - Date.now());
-      this.countdownSubject.next({
-        remainingMs, totalMs: total, pending: remainingMs === 0,
-        progress: total > 0 ? Math.max(0, Math.min(1, 1 - remainingMs / total)) : 1,
-      });
-      if (remainingMs === 0) {
-        // Keep showing the pending state; the server decides the result.
-        this.countdownTimer?.unsubscribe();
-        this.countdownTimer = undefined;
-      }
-    };
-    this.countdownTimer = timer(COUNTDOWN_TICK_MS, COUNTDOWN_TICK_MS).subscribe(emit);
-    emit();
+    this.countdownDeadline = this.now() + state.countdownMs;
+    this.countdownTotal = total;
+    this.countdownTimer = timer(COUNTDOWN_TICK_MS, COUNTDOWN_TICK_MS).subscribe(() => this.emitCountdown());
+    this.emitCountdown();
+  }
+
+  private emitCountdown(): void {
+    if (this.countdownKey === undefined) return;
+    const total = this.countdownTotal;
+    const remainingMs = Math.max(0, Math.round(this.countdownDeadline - this.now()));
+    this.countdownSubject.next({
+      remainingMs, totalMs: total, pending: remainingMs === 0,
+      progress: total > 0 ? Math.max(0, Math.min(1, 1 - remainingMs / total)) : 1,
+    });
+    if (remainingMs === 0) {
+      // Keep showing the pending state; the server decides the result.
+      this.countdownTimer?.unsubscribe();
+      this.countdownTimer = undefined;
+    }
   }
 
   private stopCountdown(): void {
