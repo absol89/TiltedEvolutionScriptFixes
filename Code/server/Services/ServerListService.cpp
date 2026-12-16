@@ -26,8 +26,16 @@ ServerListService::ServerListService(World& aWorld, entt::dispatcher& aDispatche
                      "If you are just playing with friends, this is probably what you want.");
 }
 
+ServerListService::~ServerListService() noexcept
+{
+    if (m_pendingAnnouncement.valid())
+        m_pendingAnnouncement.wait();
+}
+
 void ServerListService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
+    HandleAnnouncementResult();
+
     if (m_nextAnnounce < std::chrono::steady_clock::now())
     {
         Announce();
@@ -52,61 +60,90 @@ void ServerListService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) noexcept
 
 void ServerListService::Announce() noexcept
 {
-    std::thread([&]() {
-        auto* pServer = GameServer::Get();
-        auto pc = static_cast<uint16_t>(m_world.GetPlayerManager().Count());
+    // The previous request is still out (slow or unreachable list). Skip this one rather than pile up workers; the next
+    // regular announcement carries the current state.
+    if (m_pendingAnnouncement.valid())
+        return;
 
-        // Built from the current settings each time, so turning the server private or removing the password is announced too
-        const bool cIsPublic = pServer->IsPublicServer();
-        int32 flags = 0;
-        if (cIsPublic)
-            flags |= kIsPublic;
-        if (pServer->IsPasswordProtected())
-            flags |= kHasPassword;
+    auto* pServer = GameServer::Get();
+    const auto& cInfo = pServer->GetInfo();
 
-        const auto& cInfo = pServer->GetInfo();
+    Announcement announcement{};
+    announcement.Name = std::string(cInfo.name.c_str(), cInfo.name.size());
+    announcement.Desc = std::string(cInfo.desc.c_str(), cInfo.desc.size());
+    announcement.IconUrl = std::string(cInfo.icon_url.c_str(), cInfo.icon_url.size());
+    announcement.TagList = std::string(cInfo.tagList.c_str(), cInfo.tagList.size());
+    announcement.Port = pServer->GetPort();
+    announcement.TickRate = cInfo.tick_rate;
+    announcement.PlayerCount = static_cast<uint16_t>(m_world.GetPlayerManager().Count());
+    announcement.MaxPlayerCount = uMaxPlayerCount.value_as<uint16_t>();
+    // Built from the current settings each time, so turning the server private or removing the password is announced too
+    announcement.IsPublic = pServer->IsPublicServer();
+    announcement.HasPassword = pServer->IsPasswordProtected();
+    if (announcement.IsPublic)
+        announcement.Flags |= kIsPublic;
+    if (announcement.HasPassword)
+        announcement.Flags |= kHasPassword;
 
-        PostAnnouncement(cInfo.name, cInfo.desc, cInfo.icon_url, pServer->GetPort(), cInfo.tick_rate, pc,
-                         uMaxPlayerCount.value_as<uint16_t>(), cInfo.tagList, cIsPublic,
-                         pServer->IsPasswordProtected(), flags);
-    }).detach();
+    m_pendingAnnouncement = std::async(std::launch::async, [announcement = std::move(announcement)]() { return PostAnnouncement(announcement); });
 }
 
-void ServerListService::PostAnnouncement(String acName, String acDesc, String acIconUrl, uint16_t aPort, uint16_t aTick,
-                                         uint16_t aPlayerCount, uint16_t aPlayerMaxCount, String acTagList,
-                                         bool aPublic, bool aPassword, int32 aFlags) noexcept
+void ServerListService::HandleAnnouncementResult() noexcept
+{
+    if (!m_pendingAnnouncement.valid() || m_pendingAnnouncement.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+
+    const AnnouncementResult cResult = m_pendingAnnouncement.get();
+
+    if (!cResult.Reached)
+    {
+        spdlog::error("Server could not reach the server list! {}", cResult.Detail);
+        return;
+    }
+
+    // If we send a 403 it means we banned this server
+    if (cResult.Status == 403)
+        GameServer::Get()->Kill();
+    else if (cResult.Status != 200)
+        spdlog::error("Server list error! {}", cResult.Detail);
+}
+
+ServerListService::AnnouncementResult ServerListService::PostAnnouncement(const Announcement& acAnnouncement) noexcept
 {
     const std::string kVersion{BUILD_COMMIT};
     const httplib::Params params{
-        {"name", std::string(acName.c_str(), acName.size())},
-        {"desc", std::string(acDesc.c_str(), acDesc.size())},
-        {"icon_url", std::string(acIconUrl.c_str(), acIconUrl.size())},
-        {"version", std::string(kVersion.c_str(), kVersion.size())},
-        {"port", std::to_string(aPort)},
-        {"tick", std::to_string(aTick)},
-        {"player_count", std::to_string(aPlayerCount)},
-        {"max_player_count", std::to_string(aPlayerMaxCount)},
-        {"tags", std::string(acTagList.c_str(), acTagList.size())},
-        {"public", aPublic ? "true" : "false"},
-        {"pass", aPassword ? "true" : "false"},
-        {"flags", std::to_string(aFlags)},
+        {"name", acAnnouncement.Name},
+        {"desc", acAnnouncement.Desc},
+        {"icon_url", acAnnouncement.IconUrl},
+        {"version", kVersion},
+        {"port", std::to_string(acAnnouncement.Port)},
+        {"tick", std::to_string(acAnnouncement.TickRate)},
+        {"player_count", std::to_string(acAnnouncement.PlayerCount)},
+        {"max_player_count", std::to_string(acAnnouncement.MaxPlayerCount)},
+        {"tags", acAnnouncement.TagList},
+        {"public", acAnnouncement.IsPublic ? "true" : "false"},
+        {"pass", acAnnouncement.HasPassword ? "true" : "false"},
+        {"flags", std::to_string(acAnnouncement.Flags)},
     };
 
     httplib::Client client(kMasterServerEndpoint);
     client.enable_server_certificate_verification(false);
+    client.set_connection_timeout(std::chrono::seconds(10));
+    client.set_write_timeout(std::chrono::seconds(10));
     client.set_read_timeout(std::chrono::milliseconds(30000));
     const auto response = client.Post("/announce", params);
 
-    // If we send a 403 it means we banned this server
+    AnnouncementResult result{};
     if (response)
     {
-        if (response->status == 403)
-            GameServer::Get()->Kill();
-        else if (response->status != 200)
-            spdlog::error("Server list error! {}", response->body);
+        result.Reached = true;
+        result.Status = response->status;
+        result.Detail = response->body;
     }
     else
     {
-        spdlog::error("Server could not reach the server list! {}", to_string(response.error()));
+        result.Detail = to_string(response.error());
     }
+
+    return result;
 }
