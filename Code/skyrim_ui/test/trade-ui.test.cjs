@@ -379,3 +379,26 @@ test('quest items and internal fists are hidden while native indices and other o
   subscription.unsubscribe();
   fixture.service.ngOnDestroy();
 });
+
+test('countdown animates locally from one server snapshot and waits at zero for the server', async () => {
+  const fixture = setup();
+  const seen = [];
+  const subscription = fixture.service.countdown$.subscribe(value => seen.push(value));
+  const ready = { ...state(), selfReady: true, partnerReady: true, countdownMs: 250, countdownTotalMs: 4000 };
+  fixture.client.tradeStateChange.next(ready);
+  const first = seen.at(-1);
+  assert.equal(first.pending, false);
+  assert.ok(first.remainingMs > 0 && first.remainingMs <= 250);
+  // A repeated snapshot of the same countdown does not restart the animation.
+  fixture.client.tradeStateChange.next({ ...ready });
+  await new Promise(resolve => setTimeout(resolve, 450));
+  const last = seen.at(-1);
+  assert.equal(last.pending, true);
+  assert.equal(last.remainingMs, 0);
+  assert.ok(seen.some(value => value && value.remainingMs > 0 && value.remainingMs < first.remainingMs));
+  // Still pending until the server reports the result; unready clears it.
+  fixture.client.tradeStateChange.next({ ...ready, partnerReady: false, countdownMs: 0, countdownTotalMs: 0 });
+  assert.equal(seen.at(-1), undefined);
+  subscription.unsubscribe();
+  fixture.service.ngOnDestroy();
+});

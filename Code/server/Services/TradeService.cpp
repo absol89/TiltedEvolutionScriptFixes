@@ -31,7 +31,6 @@ namespace
 {
 constexpr uint64_t kTradeInviteDurationMs = 15000;
 constexpr uint32_t kTradeFinalizeCountdownMs = 4000;
-constexpr uint64_t kCountdownBroadcastIntervalMs = 200;
 }
 
 TradeService::TradeService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
@@ -90,11 +89,9 @@ void TradeService::OnUpdate(const UpdateEvent&) noexcept
             continue;
         }
 
-        if (cCurrentTick - pSession->LastCountdownBroadcastTick >= kCountdownBroadcastIntervalMs)
-        {
-            pSession->LastCountdownBroadcastTick = cCurrentTick;
-            SendStateUpdate(*pSession);
-        }
+        // Clients animate the countdown locally from the CountdownMs they got when it
+        // started. Resending the whole trade state (both inventories) every few hundred
+        // ms only produced network and UI churn, so the server now just finalizes here.
     }
 
     for (const auto sessionId : finalizeSessions)

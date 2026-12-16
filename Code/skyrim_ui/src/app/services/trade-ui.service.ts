@@ -1,5 +1,5 @@
 import { Inject, Injectable, OnDestroy, Optional } from '@angular/core';
-import { BehaviorSubject, combineLatest, map, Subscription } from 'rxjs';
+import { BehaviorSubject, combineLatest, map, Subscription, timer } from 'rxjs';
 import { TranslocoService } from '@ngneat/transloco';
 import { ClientService, TradeItemPayload, TradeStatePayload } from './client.service';
 import { PlayerListService } from './player-list.service';
@@ -60,11 +60,29 @@ export interface TradeSessionView {
   countdownProgress: number;
 }
 
+/**
+ * Countdown shown while both sides are ready. The server sends the remaining time
+ * once when the countdown starts or changes; the overlay animates it locally and,
+ * at zero, shows a pending state until the server reports the result.
+ */
+export interface TradeCountdownView {
+  remainingMs: number;
+  totalMs: number;
+  progress: number;
+  pending: boolean;
+}
+
+const COUNTDOWN_TICK_MS = 100;
+
 @Injectable({ providedIn: 'root' })
 export class TradeUiService implements OnDestroy {
   private readonly subscriptions = new Subscription();
   private readonly sessionSubject = new BehaviorSubject<TradeSessionView | undefined>(undefined);
   public readonly session$ = this.sessionSubject.asObservable();
+  private readonly countdownSubject = new BehaviorSubject<TradeCountdownView | undefined>(undefined);
+  public readonly countdown$ = this.countdownSubject.asObservable();
+  private countdownTimer?: Subscription;
+  private countdownKey?: string;
   public readonly categories = tradeCategories;
   private readonly categorySubject = new BehaviorSubject<TradeCategory>('all');
   public readonly category$ = this.categorySubject.asObservable();
@@ -149,6 +167,7 @@ export class TradeUiService implements OnDestroy {
   ngOnDestroy(): void {
     this.subscriptions.unsubscribe();
     this.reset();
+    this.stopCountdown();
   }
 
   public sendInvite(id: number): void {
@@ -235,6 +254,7 @@ export class TradeUiService implements OnDestroy {
       this.categorySubject.next('all');
       this.searchSubject.next('');
       this.sessionSubject.next(undefined);
+      this.stopCountdown();
       if (this.uiRepository.getView() === View.TRADE) this.uiRepository.openView(this.previousView);
       this.previousView = null;
       return;
@@ -246,6 +266,43 @@ export class TradeUiService implements OnDestroy {
       this.uiRepository.openView(View.TRADE);
     }
     this.sessionSubject.next(this.toView(this.state));
+    this.updateCountdown(this.state);
+  }
+
+  private updateCountdown(state: TradeStatePayload): void {
+    const total = state.countdownTotalMs > 0 ? state.countdownTotalMs : state.countdownMs;
+    if (!(state.countdownMs > 0)) {
+      this.stopCountdown();
+      return;
+    }
+    // A repeated snapshot of the same countdown (for example an inventory sync) must not
+    // restart the animation; a new remaining value from the server always resyncs it.
+    const key = `${state.partnerId}:${state.countdownMs}:${total}`;
+    if (key === this.countdownKey) return;
+    this.stopCountdown();
+    this.countdownKey = key;
+    const deadline = Date.now() + state.countdownMs;
+    const emit = () => {
+      const remainingMs = Math.max(0, deadline - Date.now());
+      this.countdownSubject.next({
+        remainingMs, totalMs: total, pending: remainingMs === 0,
+        progress: total > 0 ? Math.max(0, Math.min(1, 1 - remainingMs / total)) : 1,
+      });
+      if (remainingMs === 0) {
+        // Keep showing the pending state; the server decides the result.
+        this.countdownTimer?.unsubscribe();
+        this.countdownTimer = undefined;
+      }
+    };
+    this.countdownTimer = timer(COUNTDOWN_TICK_MS, COUNTDOWN_TICK_MS).subscribe(emit);
+    emit();
+  }
+
+  private stopCountdown(): void {
+    this.countdownTimer?.unsubscribe();
+    this.countdownTimer = undefined;
+    this.countdownKey = undefined;
+    if (this.countdownSubject.value !== undefined) this.countdownSubject.next(undefined);
   }
 
   private toView(state: TradeStatePayload): TradeSessionView {
