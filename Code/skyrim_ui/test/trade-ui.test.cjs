@@ -17,7 +17,7 @@ vm.runInNewContext(ts.transpileModule(categorySource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, { exports: categoryExports });
 vm.runInNewContext(output, {
-  exports: exported,
+  exports: exported, performance,
   require(name) {
     if (name === '@angular/core') return { Injectable: () => value => value, Inject: () => () => {}, Optional: () => () => {} };
     if (name === 'rxjs') return require(name);
@@ -376,6 +376,45 @@ test('quest items and internal fists are hidden while native indices and other o
   fixture.service.offerAll(9);
   assert.equal(fixture.calls.at(-1)[1].length, 1);
   assert.equal(fixture.calls.at(-1)[1][0].index, 9);
+  subscription.unsubscribe();
+  fixture.service.ngOnDestroy();
+});
+
+test('countdown animates locally from one server snapshot and waits at zero for the server', () => {
+  const fixture = setup();
+  let clock = 1000;
+  fixture.service.now = () => clock;
+  let countdown;
+  const subscription = fixture.service.countdown$.subscribe(value => countdown = value);
+  const ready = { ...state(), selfReady: true, partnerReady: true, countdownMs: 4000, countdownTotalMs: 4000 };
+  fixture.client.tradeStateChange.next(ready);
+  assert.equal(countdown.remainingMs, 4000);
+  assert.equal(countdown.pending, false);
+
+  // Partway through, a repeated snapshot of the same countdown keeps the original deadline.
+  clock += 1500;
+  fixture.client.tradeStateChange.next({ ...ready });
+  fixture.service.emitCountdown();
+  assert.equal(countdown.remainingMs, 2500);
+  assert.equal(countdown.progress, 1500 / 4000);
+
+  // At the original deadline it waits for the server instead of finishing locally.
+  clock += 2500;
+  fixture.service.emitCountdown();
+  assert.equal(countdown.remainingMs, 0);
+  assert.equal(countdown.pending, true);
+  clock += 1000;
+  fixture.service.emitCountdown();
+  assert.equal(countdown.pending, true);
+
+  // A changed remaining value from the server resyncs the countdown.
+  fixture.client.tradeStateChange.next({ ...ready, countdownMs: 3000 });
+  assert.equal(countdown.remainingMs, 3000);
+  assert.equal(countdown.pending, false);
+
+  // Unready clears it.
+  fixture.client.tradeStateChange.next({ ...ready, partnerReady: false, countdownMs: 0, countdownTotalMs: 0 });
+  assert.equal(countdown, undefined);
   subscription.unsubscribe();
   fixture.service.ngOnDestroy();
 });

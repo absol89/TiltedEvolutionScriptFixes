@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
+  TradeCountdownView,
   TradeInventoryItemView,
   TradeOfferItemView,
   TradeSessionView,
@@ -20,6 +21,8 @@ export class TradePopupComponent {
   public readonly search$ = this.tradeUiService.search$;
   public readonly session$: Observable<TradeSessionView | undefined> =
     this.tradeUiService.session$;
+  public readonly countdown$: Observable<TradeCountdownView | undefined> =
+    this.tradeUiService.countdown$;
 
   constructor(public readonly tradeUiService: TradeUiService) {}
 
