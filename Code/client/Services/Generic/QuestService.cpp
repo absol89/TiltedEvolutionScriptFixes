@@ -517,6 +517,36 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         return;
     }
 
+    // Like the game, never restart a run once quest that's already done here, which would hand out its rewards again
+    const bool cIsStartOrStage = aUpdate.Status == NotifyQuestUpdate::Started || aUpdate.Status == NotifyQuestUpdate::StageUpdate;
+    if (cIsStartOrStage && (pQuest->flags & TESQuest::Flags::RunOnce) && (pQuest->flags & TESQuest::Flags::Completed))
+    {
+        spdlog::info("Remote quest {:X} is a completed run once quest here, ignoring stage {}", formId, aUpdate.Stage);
+        return;
+    }
+
+    // A party member who is behind runs the main quest's early stages again (Dragon Rising, The Way of the Voice when
+    // they reach Riverwood). Applying them here brings back the objectives of a quest that's finished or further along.
+    // Only the main quest line and run once quests are known not to repeat; guild, DLC, radiant and misc quests can
+    // legitimately start over, so they keep the plain checks below.
+    const bool cIsStoryQuest = pQuest->type == TESQuest::Type::MainQuest || (pQuest->flags & TESQuest::Flags::RunOnce);
+    if (cIsStartOrStage && cIsStoryQuest)
+    {
+        // Only stages this client actually reached count: a lower stage number it never reached can still be valid.
+        const char* cpSkipReason = nullptr;
+        if (pQuest->flags & TESQuest::Flags::Completed)
+            cpSkipReason = "the quest is completed here";
+        else if (!pQuest->IsStopped() && pQuest->IsStageReached(aUpdate.Stage))
+            cpSkipReason = "this stage was already reached here";
+
+        if (cpSkipReason)
+        {
+            spdlog::warn("[QuestDiag] Ignoring remote {} {} for story quest {:X} ({}), {}, current stage {}", aUpdate.Status == NotifyQuestUpdate::Started ? "start at stage" : "stage",
+                         aUpdate.Stage, formId, pQuest->fullName.value.AsAscii(), cpSkipReason, pQuest->currentStage);
+            return;
+        }
+    }
+
     if (aUpdate.Status == NotifyQuestUpdate::StageUpdate && pQuest->IsStageReached(aUpdate.Stage))
     {
         spdlog::info("Remote quest {:X} already reached stage {}, current stage: {}", formId, aUpdate.Stage, pQuest->currentStage);
@@ -545,6 +575,14 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         spdlog::info(__FUNCTION__ ": receiving type none/misc quest update gameId {:X} questStage {} questStatus {} questType {} formId {:X} name {}",
                      aUpdate.Id.LogFormat(), aUpdate.Stage, aUpdate.Status,
                      aUpdate.ClientQuestType, formId, pQuest->fullName.value.AsAscii());
+    }
+
+    // [QuestDiag] A relayed stage runs its script here too, so one for a quest that's finished here can replay old content.
+    if (cIsStartOrStage && ((pQuest->flags & TESQuest::Flags::Completed) || pQuest->IsStopped()))
+    {
+        spdlog::warn("[QuestDiag] Remote quest {:X} ({}) {} stage {} here although it is {} here, current stage {}", formId, pQuest->fullName.value.AsAscii(),
+                     aUpdate.Status == NotifyQuestUpdate::Started ? "starts at" : "sets", aUpdate.Stage,
+                     (pQuest->flags & TESQuest::Flags::Completed) ? "completed" : "stopped", pQuest->currentStage);
     }
 
     // The quest events fire synchronously while the stage is set, don't send them back

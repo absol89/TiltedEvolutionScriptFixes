@@ -4,6 +4,7 @@
 #include <World.h>
 
 #include <Events/CharacterSpawnedEvent.h>
+#include <Events/PlayerLeaveEvent.h>
 #include <Events/CharacterExteriorCellChangeEvent.h>
 #include <Events/CharacterInteriorCellChangeEvent.h>
 #include <Events/PlayerEnterWorldEvent.h>
@@ -44,6 +45,35 @@
 namespace
 {
 Console::Setting bEnableXpSync{"Gameplay:bEnableXpSync", "Syncs combat XP within the party", true};
+Console::Setting bAdoptMatchingRuntimeNpcs{
+    "Gameplay:bAdoptMatchingRuntimeNpcs",
+    "Gives a player's runtime NPC (random encounter, patrol) the server's matching NPC instead of a duplicate", true};
+
+const char* GetPlayerName(const Player* apPlayer) noexcept
+{
+    return apPlayer ? apPlayer->GetUsername().c_str() : "?";
+}
+
+// Runtime NPCs (placed by scripts, no form id shared between games) and dragons, the actors the [SpawnDiag] logs follow.
+bool IsTrackedForSpawnDiag(World& aWorld, const entt::entity aEntity, const CharacterComponent& acCharacter) noexcept
+{
+    if (acCharacter.IsPlayer() || acCharacter.IsPlayerSummon())
+        return false;
+
+    return acCharacter.IsDragon() || !aWorld.all_of<FormIdComponent>(aEntity);
+}
+
+std::string DescribeForSpawnDiag(World& aWorld, const entt::entity aEntity, const CharacterComponent& acCharacter)
+{
+    const GameId cBase = acCharacter.BaseId.Id;
+    const auto* pFormId = aWorld.try_get<FormIdComponent>(aEntity);
+    return fmt::format(
+        "{}{} entity {:X} ({}, base {:X}:{:X}{})", acCharacter.IsDragon() ? "dragon" : "runtime NPC", acCharacter.IsDead() ? " (dead)" : "", World::ToInteger(aEntity),
+        pFormId ? fmt::format("ref {:X}:{:X}", pFormId->Id.ModId, pFormId->Id.BaseId) : std::string("runtime ref"), cBase.ModId, cBase.BaseId,
+        aWorld.all_of<MovementComponent>(aEntity) ? fmt::format(", at ({:.0f}, {:.0f}, {:.0f})", aWorld.get<MovementComponent>(aEntity).Position.x,
+                                                               aWorld.get<MovementComponent>(aEntity).Position.y, aWorld.get<MovementComponent>(aEntity).Position.z)
+                                                 : std::string());
+}
 }
 
 CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
@@ -66,6 +96,7 @@ CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher)
     , m_syncExperienceConnection(aDispatcher.sink<PacketEvent<SyncExperienceRequest>>().connect<&CharacterService::OnSyncExperienceRequest>(this))
     , m_dialogueConnection(aDispatcher.sink<PacketEvent<DialogueRequest>>().connect<&CharacterService::OnDialogueRequest>(this))
     , m_subtitleConnection(aDispatcher.sink<PacketEvent<SubtitleRequest>>().connect<&CharacterService::OnSubtitleRequest>(this))
+    , m_playerLeaveConnection(aDispatcher.sink<PlayerLeaveEvent>().connect<&CharacterService::OnPlayerLeave>(this))
 {
 }
 
@@ -246,9 +277,61 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
     CreateCharacter(acMessage);
 }
 
+void CharacterService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) const noexcept
+{
+    if (!acEvent.pPlayer)
+        return;
+
+    // A player who comes back registers fresh actors, so none of its old adoptions may hold a match back.
+    const uint32_t cPlayerId = acEvent.pPlayer->GetId();
+    for (const auto entity : m_world.view<OwnerComponent>())
+        m_world.get<OwnerComponent>(entity).DropAdoption(cPlayerId);
+}
+
+// The client no longer holds the copy the server matched for it. A release with a cookie names the assignment request
+// (it can come before the client knows the server id, when it cancels a request it is still waiting on), so it never
+// clears a match made for a newer request. A release without one is for the copy the client holds on that server id.
+void CharacterService::ReleaseAdoption(Player* apPlayer, const RequestOwnershipTransfer& acMessage) const noexcept
+{
+    const uint32_t cPlayerId = apPlayer->GetId();
+
+    auto release = [&](entt::entity aEntity, OwnerComponent& aOwner)
+    {
+        const bool cReleased = acMessage.HasAdoptionCookie ? aOwner.DropAdoption(cPlayerId, acMessage.AdoptionCookie) : aOwner.DropAdoption(cPlayerId);
+        if (cReleased)
+            spdlog::info("[SpawnDiag] '{}' released adopted runtime NPC entity {:X}{}", GetPlayerName(apPlayer), World::ToInteger(aEntity),
+                         acMessage.HasAdoptionCookie ? fmt::format(" (cookie {:X})", acMessage.AdoptionCookie) : std::string());
+        return cReleased;
+    };
+
+    auto view = m_world.view<OwnerComponent>();
+    if (acMessage.ServerId != 0)
+    {
+        const auto cEntity = static_cast<entt::entity>(acMessage.ServerId);
+        if (view.contains(cEntity))
+            release(cEntity, view.get<OwnerComponent>(cEntity));
+        return;
+    }
+
+    if (!acMessage.HasAdoptionCookie)
+        return;
+
+    for (const auto entity : view)
+    {
+        if (release(entity, view.get<OwnerComponent>(entity)))
+            return;
+    }
+}
+
 void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwnershipTransfer>& acMessage) const noexcept
 {
     const auto& message = acMessage.Packet;
+
+    if (message.Reason == OwnershipReleaseReason::DropAdoptedCopy)
+    {
+        ReleaseAdoption(acMessage.pPlayer, message);
+        return;
+    }
 
     const entt::entity cEntity = static_cast<entt::entity>(message.ServerId);
     const auto view = m_world.view<OwnerComponent, CharacterComponent, CellIdComponent, MovementComponent>();
@@ -260,6 +343,8 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
     }
 
     auto& ownerComponent = view.get<OwnerComponent>(*it);
+
+
     if (ownerComponent.GetOwner() != acMessage.pPlayer || ownerComponent.OwnershipEpoch != message.OwnershipEpoch)
     {
         const uint32_t ownerId = ownerComponent.GetOwner() ? ownerComponent.GetOwner()->GetId() : 0;
@@ -304,6 +389,22 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
 
         auto& movementComponent = view.get<MovementComponent>(*it);
         movementComponent.Position = message.Position;
+    }
+
+    // A dead dragon placed at runtime has nothing left to sync once its owner lets it go. Handed on, it lives on in the next
+    // owner's game, out of reach of the owner's dragon script that would clean up its bones: dead dragons turning up where
+    // none died, and following players around.
+    if (message.Reason == OwnershipReleaseReason::Relinquish && characterComponent.IsDragon() && characterComponent.IsDead() && !m_world.all_of<FormIdComponent>(cEntity))
+    {
+        spdlog::info("[SpawnDiag] Removing {} after '{}' released it", DescribeForSpawnDiag(m_world, cEntity, characterComponent), GetPlayerName(acMessage.pPlayer));
+        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId));
+        return;
+    }
+
+    if (IsTrackedForSpawnDiag(m_world, cEntity, characterComponent))
+    {
+        spdlog::info("[SpawnDiag] {} {} by '{}'", DescribeForSpawnDiag(m_world, cEntity, characterComponent),
+                     message.Reason == OwnershipReleaseReason::Relinquish ? "released" : "declined", GetPlayerName(acMessage.pPlayer));
     }
 
     // A normal release starts a fresh search. A declined grant continues the current
@@ -617,8 +718,137 @@ void CharacterService::OnSubtitleRequest(const PacketEvent<SubtitleRequest>& acM
         spdlog::error("{}: SendToPlayersInRange failed", __FUNCTION__);
 }
 
+// [SpawnDiag] An NPC created at runtime (a random encounter, a Thalmor patrol on the road) gets a new entity from every
+// client that creates it, and every other client then spawns a copy of each one. Logs a new runtime NPC that matches
+// one already here, so duplicates reported in game can be found in the server log. Logging only.
+static void LogRuntimeNpcLookalikes(World& aWorld, const entt::entity acEntity, const Player* apOwner) noexcept
+{
+    constexpr float cLookDistance = 4096.f;
+
+    const auto& character = aWorld.get<CharacterComponent>(acEntity);
+    const auto& cell = aWorld.get<CellIdComponent>(acEntity);
+    const auto& movement = aWorld.get<MovementComponent>(acEntity);
+    const GameId cBase = character.BaseId.Id;
+    const GameId cPick = character.LeveledNpcPickId.Id;
+    const char* cpOwner = apOwner ? apOwner->GetUsername().c_str() : "?";
+
+    spdlog::info("[SpawnDiag] runtime NPC entity {:X} from '{}', base {:X}:{:X}, pick {:X}:{:X}, cell {:X}:{:X}, at ({:.0f}, {:.0f}, {:.0f})", World::ToInteger(acEntity),
+                 cpOwner, cBase.ModId, cBase.BaseId, cPick.ModId, cPick.BaseId, cell.Cell.ModId, cell.Cell.BaseId, movement.Position.x, movement.Position.y,
+                 movement.Position.z);
+
+    auto view = aWorld.view<CharacterComponent, CellIdComponent, MovementComponent, OwnerComponent>();
+    for (const auto entity : view)
+    {
+        if (entity == acEntity)
+            continue;
+
+        const auto& otherCharacter = view.get<CharacterComponent>(entity);
+        if (otherCharacter.IsPlayer())
+            continue;
+
+        const bool cSameBase = cBase != GameId{} && otherCharacter.BaseId.Id == cBase;
+        const bool cSamePick = cPick != GameId{} && otherCharacter.LeveledNpcPickId.Id == cPick;
+        if (!cSameBase && !cSamePick)
+            continue;
+
+        const auto& otherCell = view.get<CellIdComponent>(entity);
+        const bool cSamePlace = cell.IsInInteriorCell() ? otherCell.Cell == cell.Cell : otherCell.WorldSpaceId == cell.WorldSpaceId;
+        if (!cSamePlace)
+            continue;
+
+        const float cDistance = glm::distance(view.get<MovementComponent>(entity).Position, movement.Position);
+        if (cDistance > cLookDistance)
+            continue;
+
+        const Player* pOtherOwner = view.get<OwnerComponent>(entity).GetOwner();
+        const auto* pFormId = aWorld.try_get<FormIdComponent>(entity);
+        spdlog::warn("[SpawnDiag] {}runtime NPC entity {:X} from '{}' matches entity {:X} from '{}' ({}, {}{}), {:.0f} units apart",
+                     pOtherOwner != apOwner ? "FLAG " : "", World::ToInteger(acEntity), cpOwner, World::ToInteger(entity),
+                     pOtherOwner ? pOtherOwner->GetUsername().c_str() : "?",
+                     pFormId ? fmt::format("ref {:X}:{:X}", pFormId->Id.ModId, pFormId->Id.BaseId) : std::string("runtime ref"),
+                     cSamePick ? "same leveled pick" : "same base", otherCharacter.IsDead() ? ", dead" : "", cDistance);
+    }
+}
+
+// A runtime NPC has no form id the games share, so every client that loads one registers it as a new NPC: each player's
+// game spawning the same world encounter, or a client registering its actor again after it let it go and the NPC moved
+// on to another player. Every other client then spawns a copy of each. Instead hand the client the NPC already here,
+// as a remote actor, when one matches: same base, same place, same death state, a few steps away, owned by someone
+// else and not already matched to one of this player's actors.
+bool CharacterService::AdoptMatchingRuntimeNpc(const PacketEvent<AssignCharacterRequest>& acMessage) const noexcept
+{
+    constexpr float cAdoptDistance = 128.f;
+
+    if (!bAdoptMatchingRuntimeNpcs)
+        return false;
+
+    const auto& message = acMessage.Packet;
+    Player* const pPlayer = acMessage.pPlayer;
+    if (message.FormId == GameId{} || message.IsPlayerSummon)
+        return false;
+
+    const bool cIsInterior = message.WorldSpaceId == GameId{};
+
+    std::optional<entt::entity> best;
+    float bestDistance = cAdoptDistance;
+
+    auto view = m_world.view<CharacterComponent, CellIdComponent, MovementComponent, OwnerComponent>(entt::exclude<FormIdComponent>);
+    for (const auto entity : view)
+    {
+        const auto& character = view.get<CharacterComponent>(entity);
+        if (character.IsPlayer() || character.IsPlayerSummon() || character.BaseId.Id != message.FormId)
+            continue;
+
+        // A copy spawned from the owner's NPC has no leveled pick of its own, so only differing picks rule a match out.
+        if (character.LeveledNpcPickId && message.LeveledNpcPickId != GameId{} && character.LeveledNpcPickId.Id != message.LeveledNpcPickId)
+            continue;
+
+        if (character.IsDead() != message.CurrentActorData.IsDead)
+            continue;
+
+        const auto& cell = view.get<CellIdComponent>(entity);
+        if (cIsInterior ? (!cell.IsInInteriorCell() || cell.Cell != message.CellId) : cell.WorldSpaceId != message.WorldSpaceId)
+            continue;
+
+        const auto& owner = view.get<OwnerComponent>(entity);
+        if (owner.GetOwner() == pPlayer || !owner.GetOwner())
+            continue;
+
+        if (owner.IsAdoptedBy(pPlayer->GetId()))
+            continue;
+
+        const float cDistance = glm::distance(view.get<MovementComponent>(entity).Position, glm::vec3(message.Position));
+        if (cDistance > bestDistance)
+            continue;
+
+        best = entity;
+        bestDistance = cDistance;
+    }
+
+    if (!best)
+        return false;
+
+    auto& owner = view.get<OwnerComponent>(*best);
+    owner.Adoptions.push_back({pPlayer->GetId(), message.Cookie});
+
+    spdlog::warn("[SpawnDiag] ADOPT (cookie {:X}) runtime NPC from '{}', base {:X}:{:X}, pick {:X}:{:X}, gets entity {:X} from '{}' instead of a new one, {:.0f} units apart",
+                 message.Cookie, GetPlayerName(pPlayer), message.FormId.ModId, message.FormId.BaseId, message.LeveledNpcPickId.ModId, message.LeveledNpcPickId.BaseId,
+                 World::ToInteger(*best), GetPlayerName(owner.GetOwner()), bestDistance);
+
+    AssignCharacterResponse response{};
+    response.Cookie = message.Cookie;
+    response.Owner = false;
+    PopulateAssignmentResponse(*best, response);
+    pPlayer->Send(response);
+
+    return true;
+}
+
 void CharacterService::CreateCharacter(const PacketEvent<AssignCharacterRequest>& acMessage) const noexcept
 {
+    if (acMessage.Packet.ReferenceId.ModId == std::numeric_limits<uint32_t>::max() && AdoptMatchingRuntimeNpc(acMessage))
+        return;
+
     auto& message = acMessage.Packet;
 
     const auto gameId = message.ReferenceId;
@@ -698,6 +928,12 @@ void CharacterService::CreateCharacter(const PacketEvent<AssignCharacterRequest>
         auto& dispatcher = m_world.GetDispatcher();
         dispatcher.trigger(PlayerEnterWorldEvent(pPlayer));
     }
+
+    if (isTemporary && !isPlayer)
+        LogRuntimeNpcLookalikes(m_world, cEntity, acMessage.pPlayer);
+
+    if (message.IsDragon)
+        spdlog::info("[SpawnDiag] {} registered by '{}'", DescribeForSpawnDiag(m_world, cEntity, characterComponent), GetPlayerName(acMessage.pPlayer));
 
     AssignCharacterResponse response{};
     response.Cookie = message.Cookie;
@@ -854,6 +1090,8 @@ bool CharacterService::TransferOwnership(Player* apPlayer, const entt::entity aE
 
     ownerComponent.SetOwner(apPlayer);
     ownerComponent.OwnershipEpoch = newEpoch;
+    // The new owner holds the NPC through ownership now, not through an adopted copy.
+    ownerComponent.DropAdoption(apPlayer->GetId());
     if (aResetInvalidOwners)
         ownerComponent.InvalidOwners.clear();
 
@@ -867,6 +1105,11 @@ bool CharacterService::TransferOwnership(Player* apPlayer, const entt::entity aE
     spdlog::debug(
         "Transferred ownership of actor {:X} from player {:X} to player {:X} for {} (epoch {} to {})",
         notify.ServerId, oldOwnerId, notify.OwnerPlayerId, pReasonName, oldEpoch, newEpoch);
+
+    // A runtime NPC handed on keeps living in the new owner's game, even if the old owner's game had deleted it
+    // (Black Book NPCs found wandering the world). Dragons handed on can come back dead or twice.
+    if (const auto& cCharacter = view.get<CharacterComponent>(*it); IsTrackedForSpawnDiag(m_world, aEntity, cCharacter))
+        spdlog::info("[SpawnDiag] {} handed from '{}' to '{}' for {}", DescribeForSpawnDiag(m_world, aEntity, cCharacter), GetPlayerName(pOldOwner), GetPlayerName(apPlayer), pReasonName);
 
     return true;
 }
@@ -903,6 +1146,8 @@ void CharacterService::TransferToNextOwner(const entt::entity aEntity, const Own
     }
 
     spdlog::debug("Removing actor {:X} after {} because no eligible owner remains", World::ToInteger(aEntity), pReasonName);
+    if (IsTrackedForSpawnDiag(m_world, aEntity, characterComponent))
+        spdlog::info("[SpawnDiag] {} removed after {}, nobody left to own it", DescribeForSpawnDiag(m_world, aEntity, characterComponent), pReasonName);
     m_world.GetDispatcher().trigger(CharacterRemoveEvent(World::ToInteger(aEntity)));
 }
 

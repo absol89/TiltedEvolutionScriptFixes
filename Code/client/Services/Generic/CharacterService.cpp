@@ -127,6 +127,22 @@ void CharacterService::DeclineOwnership(const uint32_t aServerId, const uint32_t
     m_transport.Send(request);
 }
 
+void CharacterService::DropAdoptedCopy(const uint32_t aServerId, const std::optional<uint32_t> aCookie) const noexcept
+{
+    if (aServerId == 0 && !aCookie)
+        return;
+
+    // The server may have matched our runtime actor to its own NPC and reserved that match for us. Tell it the match is
+    // gone, so the next actor our game creates for this encounter can be matched again. The server ignores it otherwise.
+    // With a cookie only the match made for that request is released, so a late release never clears a newer one.
+    RequestOwnershipTransfer request{};
+    request.ServerId = aServerId;
+    request.Reason = OwnershipReleaseReason::DropAdoptedCopy;
+    request.HasAdoptionCookie = aCookie.has_value();
+    request.AdoptionCookie = aCookie.value_or(0);
+    m_transport.Send(request);
+}
+
 void CharacterService::ReconcileActorData(
     const entt::entity aEntity, Actor* apActor, const uint32_t aOwnershipEpoch, const ActorData& acActorData, const bool aApplyInventory, const bool aIsLocalOwner) noexcept
 {
@@ -231,6 +247,9 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 {
     Actor* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId));
 
+    // Back in the loaded area, so its cell is attached again and the bones stay for now
+    std::erase_if(m_pendingDragonCleanups, [cFormId = acEvent.FormId](const PendingDragonCleanup& acEntry) { return acEntry.FormId == cFormId; });
+
     if (acEvent.FormId == 0x14)
     {
         pActor->GetExtension()->SetPlayer(true);
@@ -266,7 +285,10 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 void CharacterService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
 {
     if (auto* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId)))
+    {
         pActor->GetExtension()->Reconciliation = ActorExtension::ReconciliationStage::None;
+        QueueAbsorbedDragonCleanup(pActor);
+    }
 
     m_pendingLeveledConforms.erase(acEvent.FormId);
 
@@ -304,10 +326,94 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     RunExperienceUpdates();
     ApplyCachedWeaponDraws(acUpdateEvent);
     ProcessLeveledConforms();
+    RunAbsorbedDragonCleanups();
 }
 
-void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const noexcept
+// The vanilla dragon script keeps a dragon's bones forever once its soul is absorbed, and the game can carry them along
+// with the player ("stalking" dragon skeletons), which the remote dragons of a session make much more common. Do what
+// the community script fix does: once an absorbed dragon's cell is no longer attached, end its disintegration so the
+// bones are removed. MQKillDragonScript puts a dragon in MQKillDragonFaction when the absorb sequence is done.
+bool CharacterService::IsAbsorbedDragonToClean(Actor* apActor) noexcept
 {
+    constexpr uint32_t cMQKillDragonFaction = 0x35D62; // Skyrim.esm
+    constexpr uint32_t cDurnehviirBase = 0x30D8;       // Dawnguard.esm, he's resummoned from the Soul Cairn
+
+    if (!apActor || apActor->IsDeleted() || !apActor->baseForm || !apActor->IsDragon() || !apActor->IsDead())
+        return false;
+
+    if (const Mod* pDawnguard = ModManager::Get()->GetByName("Dawnguard.esm"); pDawnguard && apActor->baseForm->formID == pDawnguard->GetFormId(cDurnehviirBase))
+        return false;
+
+    auto* pFaction = Cast<TESFaction>(TESForm::GetById(cMQKillDragonFaction));
+    return pFaction && apActor->IsInFaction(pFaction);
+}
+
+void CharacterService::QueueAbsorbedDragonCleanup(Actor* apActor) noexcept
+{
+    if (!IsAbsorbedDragonToClean(apActor))
+        return;
+
+    const uint32_t cFormId = apActor->formID;
+    const auto it = std::find_if(m_pendingDragonCleanups.begin(), m_pendingDragonCleanups.end(), [cFormId](const PendingDragonCleanup& acEntry) { return acEntry.FormId == cFormId; });
+    if (it != m_pendingDragonCleanups.end())
+        return;
+
+    m_pendingDragonCleanups.push_back({cFormId, apActor->baseForm->formID, std::chrono::steady_clock::now()});
+}
+
+void CharacterService::RunAbsorbedDragonCleanups() noexcept
+{
+    constexpr uint32_t cCritStageDisintegrateEnd = 4;
+    // Long enough for any cell to unload; an entry this old is most likely stale.
+    constexpr auto cMaxWait = std::chrono::minutes(10);
+
+    if (m_pendingDragonCleanups.empty())
+        return;
+
+    // The script fix polls every half game hour; once a second is plenty.
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow - m_lastDragonCleanup < std::chrono::seconds(1))
+        return;
+    m_lastDragonCleanup = cNow;
+
+    Vector<PendingDragonCleanup> stillWaiting;
+    for (const PendingDragonCleanup& cEntry : m_pendingDragonCleanups)
+    {
+        Actor* pActor = Cast<Actor>(TESForm::GetById(cEntry.FormId));
+
+        // Same actor and still eligible, as checked when it was queued.
+        if (!pActor || !pActor->baseForm || pActor->baseForm->formID != cEntry.BaseFormId || !IsAbsorbedDragonToClean(pActor))
+            continue;
+
+        const TESObjectCELL* pCell = pActor->GetParentCellEx();
+        if (!pCell)
+        {
+            // Unknown place: it may be between cells. Don't end the disintegration blind; wait, then give up.
+            if (cNow - cEntry.QueuedAt < cMaxWait)
+                stillWaiting.push_back(cEntry);
+            else
+                spdlog::info("[SpawnDiag] Gave up on the bones of absorbed dragon {:X}, it has no cell", cEntry.FormId);
+            continue;
+        }
+
+        if (pCell->IsAttached())
+        {
+            if (cNow - cEntry.QueuedAt < cMaxWait)
+                stillWaiting.push_back(cEntry);
+            continue;
+        }
+
+        spdlog::info("[SpawnDiag] Removing the bones of absorbed dragon {:X} now that its cell is unloaded", cEntry.FormId);
+        pActor->SetCriticalStage(cCritStageDisintegrateEnd);
+    }
+
+    m_pendingDragonCleanups = std::move(stillWaiting);
+}
+
+void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) noexcept
+{
+    ClearAbsorbedDragonCleanups();
+
     // Go through all the forms that were previously detected
     auto view = m_world.view<FormIdComponent>(entt::exclude<ObjectComponent>);
     Vector<entt::entity> entities(view.begin(), view.end());
@@ -329,8 +435,10 @@ void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const
     }
 }
 
-void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEvent) const noexcept
+void CharacterService::OnDisconnected(const DisconnectedEvent& acDisconnectedEvent) noexcept
 {
+    ClearAbsorbedDragonCleanups();
+
     auto remoteView = m_world.view<FormIdComponent, RemoteComponent>();
     for (auto entity : remoteView)
     {
@@ -389,6 +497,8 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     {
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
+        else
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         if (m_world.valid(cEntity))
             m_world.destroy(cEntity);
@@ -398,6 +508,8 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
 
     if (acMessage.OwnershipEpoch == 0)
     {
+        if (!acMessage.Owner)
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
         spdlog::warn("Ignored assignment for actor {:X} because the server returned an invalid ownership epoch", acMessage.ServerId);
         return;
     }
@@ -407,6 +519,8 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     {
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
+        else
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         if (m_world.valid(cEntity))
             m_world.destroy(cEntity);
@@ -420,6 +534,8 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     {
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
+        else
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         spdlog::warn("Discarded assignment for actor {:X} because form {:X} is unavailable", acMessage.ServerId, formIdComponent->Id);
         m_world.destroy(cEntity);
@@ -469,6 +585,32 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     else
     {
         spdlog::info("Received remote actor, form id: {:X}, isweapondrawn: {}", pActor->formID, acMessage.IsWeaponDrawn);
+
+        // The server can answer a runtime NPC our own game created (a world encounter every player's game spawned) with the
+        // matching NPC it already has. If we show that one as a spawned copy, our own actor takes its place.
+        if (pActor->IsTemporary())
+        {
+            auto remoteView = m_world.view<RemoteComponent>();
+            Vector<entt::entity> copies;
+            for (const auto entity : remoteView)
+            {
+                if (entity != cEntity && remoteView.get<RemoteComponent>(entity).Id == acMessage.ServerId)
+                    copies.push_back(entity);
+            }
+
+            for (const auto copy : copies)
+            {
+                const uint32_t cCopyFormId = m_world.get<RemoteComponent>(copy).CachedRefId;
+                spdlog::info("[SpawnDiag] Replacing spawned copy {:X} of server actor {:X} with our own actor {:X}", cCopyFormId, acMessage.ServerId, pActor->formID);
+
+                DeleteRemoteEntityComponents(copy);
+                if (cCopyFormId != pActor->formID)
+                    DeleteTempActor(cCopyFormId);
+
+                if (m_world.orphan(copy))
+                    m_world.destroy(copy);
+            }
+        }
 
         m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch);
 
@@ -1502,6 +1644,10 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
     {
         Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
 
+        // Only runtime actors are ever matched to a server NPC they did not create.
+        if (!pActor || pActor->IsTemporary())
+            DropAdoptedCopy(m_world.get<RemoteComponent>(aEntity).Id, std::nullopt);
+
         if (pActor)
         {
             if (pActor->IsTemporary())
@@ -1525,6 +1671,12 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
     {
         auto& waitingComponent = m_world.get<WaitingForAssignmentComponent>(aEntity);
         waitingComponent.Cancelled = true;
+
+        // Release a match the server may already have made for this request now, before this actor can come back and
+        // register again: the reply can still be on its way, and the late release it triggers names only this cookie.
+        Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
+        if (!pActor || pActor->IsTemporary())
+            DropAdoptedCopy(0, waitingComponent.Cookie);
         return;
     }
 
@@ -1557,6 +1709,13 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
 
                 request.Position = pActor->position;
             }
+        }
+
+        if (const Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId)); pActor && pActor->IsTemporary())
+        {
+            // [SpawnDiag] The server hands the NPC to another player, who keeps it alive even if our game deleted it.
+            spdlog::info("[SpawnDiag] Releasing local runtime actor {:X}, server id {:X} (deleted: {}, disabled: {}, dead: {})", aFormId, localComponent.Id,
+                         pActor->IsDeleted(), pActor->IsDisabled(), pActor->IsDead());
         }
 
         spdlog::info(
