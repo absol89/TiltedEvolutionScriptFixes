@@ -177,7 +177,6 @@ GameServer::GameServer(Console::ConsoleRegistry& aConsole) noexcept
                      " absolutely know what you are doing!");
     }
 
-    m_isPasswordProtected = strcmp(sPassword.value(), "") != 0;
 
     UpdateInfo();
     spdlog::info("Server {} started on port {}", BUILD_COMMIT, GetPort());
@@ -199,6 +198,12 @@ GameServer::~GameServer()
 GameServer* GameServer::Get() noexcept
 {
     return s_pInstance;
+}
+
+// Read live, so a password set or cleared from the console is announced at the next listing.
+bool GameServer::IsPasswordProtected() const noexcept
+{
+    return !sPassword.empty();
 }
 
 bool GameServer::IsPublicServer() const noexcept
