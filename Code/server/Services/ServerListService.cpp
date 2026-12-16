@@ -85,7 +85,15 @@ void ServerListService::Announce() noexcept
     if (announcement.HasPassword)
         announcement.Flags |= kHasPassword;
 
-    m_pendingAnnouncement = std::async(std::launch::async, [announcement = std::move(announcement)]() { return PostAnnouncement(announcement); });
+    // std::async throws std::system_error when it cannot start a thread; skip this announcement rather than terminate.
+    try
+    {
+        m_pendingAnnouncement = std::async(std::launch::async, [announcement = std::move(announcement)]() { return PostAnnouncement(announcement); });
+    }
+    catch (const std::exception& acException)
+    {
+        spdlog::error("Could not start the server list announcement: {}", acException.what());
+    }
 }
 
 void ServerListService::HandleAnnouncementResult() noexcept
