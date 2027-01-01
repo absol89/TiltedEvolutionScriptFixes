@@ -26,6 +26,8 @@ struct NotifyPlayerLevel;
 struct NotifyPlayerCellChanged;
 struct NotifyTeleport;
 struct NotifyPlayerHealthUpdate;
+struct NotifyDirectTradeState;
+struct NotifySpellTeach;
 enum ChatMessageTypes;
 struct PartyJoinedEvent;
 struct PartyLeftEvent;
@@ -67,6 +69,10 @@ struct OverlayService
     using ServerAddresses = Vector<std::tuple<uint32_t, std::string, uint16_t>>;
 
     void PingServers(const ServerAddresses& acServers) noexcept;
+    void OpenInteractionWheel(uint32_t aTargetPlayerId, const String& acTargetName) noexcept;
+    void PushLocalInventoryToUI() noexcept;
+    void PushLocalSpellsToUI() noexcept;
+
 
 protected:
     void OnUpdate(const UpdateEvent&) noexcept;
@@ -85,6 +91,8 @@ protected:
     void OnNotifyPlayerHealthUpdate(const NotifyPlayerHealthUpdate& acMessage) noexcept;
     void OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcept;
     void OnPartyLeftEvent(const PartyLeftEvent& acEvent) noexcept;
+    void OnNotifyDirectTradeState(const NotifyDirectTradeState& acMessage) noexcept;
+    void OnNotifySpellTeach(const NotifySpellTeach& acMessage) noexcept;
 
 private:
     void RunDebugDataUpdates() noexcept;
@@ -127,4 +135,6 @@ private:
     entt::scoped_connection m_playerHealthConnection;
     entt::scoped_connection m_partyJoinedConnection;
     entt::scoped_connection m_partyLeftConnection;
+    entt::scoped_connection m_tradeStateConnection;
+    entt::scoped_connection m_spellTeachConnection;
 };

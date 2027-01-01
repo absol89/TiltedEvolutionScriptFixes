@@ -6,6 +6,7 @@
 #include <Messages/AddTargetRequest.h>
 #include <Messages/NotifyAddTarget.h>
 #include <Messages/NotifyRemoveSpell.h>
+#include <Messages/NotifyTeachSpell.h>
 #include <spdlog/spdlog.h>
 #include <chrono>
 
@@ -80,6 +81,7 @@ struct MagicService
     /*
      * @brief Handles removal of a spell
      */
+    void OnNotifyTeachSpell(const NotifyTeachSpell& acMessage) noexcept;
     void OnNotifyRemoveSpell(const NotifyRemoveSpell& acMessage) noexcept;
 
   private:
@@ -109,6 +111,7 @@ struct MagicService
     entt::scoped_connection m_addTargetEventConnection;
     entt::scoped_connection m_notifyAddTargetConnection;
     entt::scoped_connection m_removeSpellEventConnection;
+    entt::scoped_connection m_notifyTeachSpell;
     entt::scoped_connection m_notifyRemoveSpell;
 
     /*

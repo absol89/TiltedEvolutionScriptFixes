@@ -1,6 +1,7 @@
 #include <Services/MagicService.h>
 
 #include <World.h>
+#include <Services/PapyrusService.h>
 
 #include <unordered_set>
 
@@ -48,6 +49,7 @@ MagicService::MagicService(World& aWorld, entt::dispatcher& aDispatcher, Transpo
     m_addTargetEventConnection = m_dispatcher.sink<AddTargetEvent>().connect<&MagicService::OnAddTargetEvent>(this);
     m_notifyAddTargetConnection = m_dispatcher.sink<NotifyAddTarget>().connect<&MagicService::OnNotifyAddTarget>(this);
     m_removeSpellEventConnection = m_dispatcher.sink<RemoveSpellEvent>().connect<&MagicService::OnRemoveSpellEvent>(this);
+    m_notifyTeachSpell = m_dispatcher.sink<NotifyTeachSpell>().connect<&MagicService::OnNotifyTeachSpell>(this);
     m_notifyRemoveSpell = m_dispatcher.sink<NotifyRemoveSpell>().connect<&MagicService::OnNotifyRemoveSpell>(this);
 }
 
@@ -578,6 +580,19 @@ void MagicService::OnNotifyRemoveSpell(const NotifyRemoveSpell& acMessage) noexc
     // Remove the spell from the actor
     //spdlog::info(__FUNCTION__ ": removing spell with form id {:X} from actor with form id {:X}", cSpellId, targetFormId);
     pActor->RemoveSpell(pSpell);
+}
+
+void MagicService::OnNotifyTeachSpell(const NotifyTeachSpell& acMessage) noexcept
+{
+    const uint32_t cSpellId = m_world.GetModSystem().GetGameId(acMessage.SpellId);
+    auto* pPlayer = PlayerCharacter::Get();
+    auto* pSpell = cSpellId ? Cast<SpellItem>(TESForm::GetById(cSpellId)) : nullptr;
+    if (!pPlayer || !pSpell || pSpell->unk6C[2] != 0 || pSpell->listOfEffects.length == 0)
+        return;
+
+    PAPYRUS_FUNCTION(bool, Actor, AddSpell, SpellItem*, bool);
+    if (!s_pAddSpell(pPlayer, pSpell, true))
+        spdlog::debug("Could not learn spell {:X} from player {}", cSpellId, acMessage.TeacherPlayerId);
 }
 
 void MagicService::ApplyQueuedEffects() noexcept

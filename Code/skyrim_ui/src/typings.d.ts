@@ -348,10 +348,55 @@ interface SkyrimTogether {
     ) => void,
   ): void;
 
+  on(
+    event: 'openInteractionWheel',
+    callback: (targetPlayerId: number, targetName: string) => void,
+  ): void;
+  on(event: 'setTradeInventory', callback: (encoded: string) => void): void;
+  on(event: 'setLocalSpells', callback: (encoded: string) => void): void;
+  on(
+    event: 'tradeState',
+    callback: (
+      state: number,
+      partnerPlayerId: number,
+      partnerName: string,
+      statusMessage: string,
+      myGold: number,
+      partnerGold: number,
+      myReady: number,
+      partnerReady: number,
+      myConfirmed: number,
+      partnerConfirmed: number,
+      myItemsEncoded: string,
+      partnerItemsEncoded: string,
+    ) => void,
+  ): void;
+  on(
+    event: 'spellTeachState',
+    callback: (
+      action: number,
+      teacherPlayerId: number,
+      teacherName: string,
+      spellFormIdHex: string,
+      spellName: string,
+      difficulty: number,
+    ) => void,
+  ): void;
+  on(
+    event: 'teachSpell',
+    callback: (modId: number, baseId: number, spellName: string) => void,
+  ): void;
+
   /** Remove listener from when the application is first initialized. */
   off(event: 'init', callback?: SkyrimTogetherTypes.InitCallback): void;
   off(event: 'setDownedHud', callback?: (...args: any[]) => void): void;
   off(event: 'setRevivePrompt', callback?: (...args: any[]) => void): void;
+  off(event: 'openInteractionWheel', callback?: (...args: any[]) => void): void;
+  off(event: 'setTradeInventory', callback?: (...args: any[]) => void): void;
+  off(event: 'setLocalSpells', callback?: (...args: any[]) => void): void;
+  off(event: 'tradeState', callback?: (...args: any[]) => void): void;
+  off(event: 'spellTeachState', callback?: (...args: any[]) => void): void;
+  off(event: 'teachSpell', callback?: (...args: any[]) => void): void;
 
   /** Remove listener from when the UI is activated. */
   off(event: 'activate', callback?: SkyrimTogetherTypes.ActivateCallback): void;
@@ -611,6 +656,24 @@ interface SkyrimTogether {
   updateTradeOffer(entries: SkyrimTogetherTypes.TradeOfferEntry[]): void;
   openPlayGuide(): void;
 
+
+  closeInteractionWheel(): void;
+  requestLocalInventory(): void;
+  requestLocalSpells(): void;
+  tradeAction(
+    action: number,
+    targetPlayerId: number,
+    gold: number,
+    ready: number,
+    items: string,
+  ): void;
+  spellTeachAction(
+    action: number,
+    targetPlayerId: number,
+    spellFormIdHex: string,
+    spellName: string,
+    difficulty: number,
+  ): void;
   /**
    * Ping servers. Each answer arrives as a `serverPing` event.
    *

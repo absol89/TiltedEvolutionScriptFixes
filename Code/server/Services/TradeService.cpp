@@ -1,3 +1,4 @@
+#include <Services/OverlayService.h>
 #include <Services/TradeService.h>
 #include <Structs/TradeValidation.h>
 
@@ -633,6 +634,9 @@ bool TradeService::IsPlayerBusy(Player* apPlayer) const noexcept
 {
     if (!apPlayer)
         return false;
+
+    if (m_world.ctx().at<OverlayService>().HasDirectTrade(apPlayer->GetId()))
+        return true;
 
     if (m_playerToSession.find(const_cast<Player*>(apPlayer)) != std::end(m_playerToSession))
         return true;

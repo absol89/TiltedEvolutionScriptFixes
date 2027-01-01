@@ -73,6 +73,8 @@ enum ClientOpcode : unsigned char
     kRequestPvpAggression,
     kPlayerDownedRequest,
     kRevivePlayerRequest,
+    kTradeActionRequest,
+    kSpellTeachActionRequest,
     kClientOpcodeMax
 };
 
@@ -152,5 +154,8 @@ enum ServerOpcode : unsigned char
     kNotifyPvpAggression,
     kNotifyPlayerDowned,
     kNotifyRevivePlayer,
+    kNotifyTeachSpell,
+    kNotifyDirectTradeState,
+    kNotifySpellTeach,
     kServerOpcodeMax
 };

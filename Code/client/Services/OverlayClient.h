@@ -19,6 +19,8 @@ struct OverlayClient : TiltedPhoques::OverlayClient
 
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefProcessId source_process, CefRefPtr<CefProcessMessage> message) override;
 
+    void SetUIVisible(bool aVisible) noexcept;
+
     TP_NOCOPYMOVE(OverlayClient);
 
 private:
@@ -34,7 +36,6 @@ private:
     void ProcessSetNameTagSettings(CefRefPtr<CefListValue> aEventArgs);
     void ProcessSetVoiceSettings(CefRefPtr<CefListValue> aEventArgs);
     void ProcessPingServersMessage(CefRefPtr<CefListValue> aEventArgs);
-    void SetUIVisible(bool aVisible) noexcept;
 
     TransportService& m_transport;
 };

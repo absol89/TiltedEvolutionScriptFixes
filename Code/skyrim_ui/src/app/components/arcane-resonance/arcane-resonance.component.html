@@ -1,0 +1,58 @@
+<ng-container *ngIf="state?.pendingOffer || state?.active || status === 'success'">
+  <div class="resonance-backdrop">
+    <div class="resonance-card">
+      <ng-container *ngIf="state?.pendingOffer">
+        <h2>Teach Magic</h2>
+        <p class="subtitle offer-text">
+          <strong>{{ state?.teacherName }}</strong> wants to teach you:
+        </p>
+        <div class="offer-spell-name">{{ state?.spellName }}</div>
+        <div class="offer-actions">
+          <button type="button" class="offer-btn decline" (click)="declineOffer()">Decline</button>
+          <button type="button" class="offer-btn accept" (click)="acceptOffer()">Accept</button>
+        </div>
+      </ng-container>
+      <ng-container *ngIf="state?.active">
+        <h2>Arcane Resonance — {{ state?.spellName }}</h2>
+        <p class="subtitle">
+          Channeling from <strong>{{ state?.teacherName }}</strong> · Press
+          <strong>Space</strong> or click when the ring aligns
+        </p>
+
+        <div class="dial" (click)="attemptPulse()">
+          <ng-container *ngFor="let node of nodes">
+            <div
+              class="rune-node"
+              [class.active]="node.index === currentIndex && status === 'playing'"
+              [class.attuned]="node.attuned"
+              [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
+            >
+              {{ node.symbol }}
+              <ng-container *ngIf="node.index === currentIndex && status === 'playing'">
+                <div
+                  class="timing-ring"
+                  [class.sweet]="ringScale >= 0.78 && ringScale <= 1.32"
+                  [style.transform]="'scale(' + ringScale + ')'"
+                ></div>
+              </ng-container>
+            </div>
+          </ng-container>
+          <div class="dial-core">
+            <ng-container *ngIf="status === 'fizzle'">
+              <span class="fizzle-text">FIZZLE!</span>
+            </ng-container>
+            <ng-container *ngIf="!(status === 'fizzle')">
+              <span>{{ currentIndex }} / {{ nodes.length }}</span>
+            </ng-container>
+          </div>
+        </div>
+
+        <button class="cancel-btn" (click)="cancel()">Cancel</button>
+      </ng-container>
+      <ng-container *ngIf="status === 'success'">
+        <h2 class="success-title">&#10022; Attuned!</h2>
+        <p class="subtitle">You learned <strong>{{ state?.spellName }}</strong>.</p>
+      </ng-container>
+    </div>
+  </div>
+</ng-container>

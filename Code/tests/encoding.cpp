@@ -1267,3 +1267,42 @@ TEST_CASE("Downed and revive messages round-trip", "[encoding.downed]")
         REQUIRE(*CastUnique<NotifyRevivePlayer>(std::move(pMsg)) == sendMsg);
     }
 }
+
+TEST_CASE("Direct trades use separate messages and preserve plugin IDs", "[encoding.direct_trade]")
+{
+    REQUIRE(NotifyDirectTradeState::Opcode != NotifyTradeState::Opcode);
+    Buffer buffer(2048);
+    Buffer::Writer writer(&buffer);
+    const TradeOfferItem item{GameId(7, 0x1234), 3, "Potion", "Potion"};
+
+    SECTION("Offer")
+    {
+        TradeActionRequest request{};
+        request.Action = TradeActionRequest::kUpdateOffer;
+        request.TargetPlayerId = 42;
+        request.GoldOffer = 123;
+        request.Items.push_back(item);
+        request.Serialize(writer);
+        Buffer::Reader reader(&buffer);
+        auto message = ClientMessageFactory{}.Extract(reader);
+        REQUIRE(message);
+        REQUIRE(message->GetOpcode() == request.GetOpcode());
+        REQUIRE(*CastUnique<TradeActionRequest>(std::move(message)) == request);
+    }
+
+    SECTION("State")
+    {
+        NotifyDirectTradeState state{};
+        state.State = NotifyDirectTradeState::kActive;
+        state.PartnerPlayerId = 42;
+        state.MyReady = true;
+        state.PartnerItems.push_back(item);
+        state.MyItems.push_back({GameId(8, 0x1234), 1, "Book", "Book"});
+        state.Serialize(writer);
+        Buffer::Reader reader(&buffer);
+        auto message = ServerMessageFactory{}.Extract(reader);
+        REQUIRE(message);
+        REQUIRE(message->GetOpcode() == state.GetOpcode());
+        REQUIRE(*CastUnique<NotifyDirectTradeState>(std::move(message)) == state);
+    }
+}

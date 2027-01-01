@@ -31,6 +31,11 @@
 #include <Messages/NotifyTeleport.h>
 #include <Messages/RequestPlayerHealthUpdate.h>
 #include <Messages/NotifyPlayerHealthUpdate.h>
+#include <Messages/NotifyDirectTradeState.h>
+#include <Messages/TradeActionRequest.h>
+#include <Structs/TradeValidation.h>
+#include <Messages/NotifySpellTeach.h>
+#include <sstream>
 
 #include <Structs/GridCellCoords.h>
 
@@ -42,9 +47,12 @@
 #include <Events/PartyLeftEvent.h>
 
 #include <PlayerCharacter.h>
+#include <Forms/SpellItem.h>
+#include <Forms/TESNPC.h>
 #include <Forms/TESWorldSpace.h>
 #include <Forms/TESObjectCELL.h>
 #include <Games/ActorExtension.h>
+#include <unordered_set>
 
 using TiltedPhoques::OverlayRenderHandler;
 using TiltedPhoques::OverlayRenderHandlerD3D11;
@@ -198,6 +206,8 @@ OverlayService::OverlayService(World& aWorld, TransportService& transport, entt:
     m_playerHealthConnection = aDispatcher.sink<NotifyPlayerHealthUpdate>().connect<&OverlayService::OnNotifyPlayerHealthUpdate>(this);
     m_partyJoinedConnection = aDispatcher.sink<PartyJoinedEvent>().connect<&OverlayService::OnPartyJoinedEvent>(this);
     m_partyLeftConnection = aDispatcher.sink<PartyLeftEvent>().connect<&OverlayService::OnPartyLeftEvent>(this);
+    m_tradeStateConnection = aDispatcher.sink<NotifyDirectTradeState>().connect<&OverlayService::OnNotifyDirectTradeState>(this);
+    m_spellTeachConnection = aDispatcher.sink<NotifySpellTeach>().connect<&OverlayService::OnNotifySpellTeach>(this);
 }
 
 OverlayService::~OverlayService() noexcept
@@ -707,4 +717,357 @@ void OverlayService::ReceiveServerPings() noexcept
         std::scoped_lock lock(m_pingMutex);
         m_serverPings.emplace_back(reply.ConnectionId, static_cast<int>((cNow - reply.YourTimestamp) / 1000));
     }
+}
+namespace
+{
+std::string EncodeTradeItems(const Vector<TradeOfferItem>& acItems) noexcept
+{
+    std::ostringstream oss;
+    for (size_t i = 0; i < acItems.size(); ++i)
+    {
+        if (i > 0)
+            oss << ";";
+        std::string safeName = acItems[i].Name.c_str();
+        std::string safeCat = acItems[i].Category.c_str();
+        std::replace(safeName.begin(), safeName.end(), '|', ' ');
+        std::replace(safeName.begin(), safeName.end(), ';', ' ');
+        std::replace(safeCat.begin(), safeCat.end(), '|', ' ');
+        std::replace(safeCat.begin(), safeCat.end(), ';', ' ');
+        oss << std::hex << std::uppercase << acItems[i].BaseId.LogFormat() << std::dec << "|" << acItems[i].Count << "|" << safeName << "|" << safeCat;
+    }
+    return oss.str();
+}
+}
+
+void OverlayService::OpenInteractionWheel(uint32_t aTargetPlayerId, const String& acTargetName) noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    auto pArgs = CefListValue::Create();
+    pArgs->SetInt(0, static_cast<int>(aTargetPlayerId));
+    pArgs->SetString(1, acTargetName.c_str());
+
+    if (auto* pClient = m_pOverlay->GetClient())
+        static_cast<::OverlayClient*>(pClient)->SetUIVisible(true);
+
+    m_pOverlay->ExecuteAsync("openInteractionWheel", pArgs);
+}
+
+void OverlayService::PushLocalInventoryToUI() noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    auto* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer)
+        return;
+
+    const Inventory inv = pPlayer->GetActorInventory();
+    auto& modSystem = m_world.GetModSystem();
+
+    std::ostringstream oss;
+    bool first = true;
+    for (const auto& entry : inv.Entries)
+    {
+        if (entry.Count <= 0 || entry.ContainsExtraData() || IsExcludedTradeItem(entry) || entry.BaseId.ModId == 0xFFFFFFFF || entry.BaseId == GameId(0, 0xF))
+            continue;
+
+        const uint32_t cFormId = modSystem.GetGameId(entry.BaseId);
+        TESForm* pForm = cFormId ? TESForm::GetById(cFormId) : nullptr;
+        std::string name = (pForm && pForm->GetName()) ? pForm->GetName() : "";
+        if (name.empty())
+        {
+            std::ostringstream fb;
+            fb << "Item " << std::hex << std::uppercase << entry.BaseId.BaseId;
+            name = fb.str();
+        }
+        std::replace(name.begin(), name.end(), '|', ' ');
+        std::replace(name.begin(), name.end(), ';', ' ');
+
+        std::string category = "Misc";
+        if (pForm)
+        {
+            switch (pForm->formType)
+            {
+            case FormType::Weapon: category = "Weapon"; break;
+            case FormType::Armor: category = "Armor"; break;
+            case FormType::Alchemy: category = "Potion"; break;
+            case FormType::Ingredient: category = "Ingredient"; break;
+            case FormType::Book: category = "Book"; break;
+            case FormType::Ammo: category = "Ammo"; break;
+            default: category = "Misc"; break;
+            }
+        }
+
+        if (!first)
+            oss << ";";
+        first = false;
+        oss << std::hex << std::uppercase << entry.BaseId.LogFormat() << std::dec << "|" << entry.Count << "|" << name << "|" << category;
+    }
+
+    auto pArgs = CefListValue::Create();
+    pArgs->SetString(0, oss.str());
+    m_pOverlay->ExecuteAsync("setTradeInventory", pArgs);
+}
+
+void OverlayService::PushLocalSpellsToUI() noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    auto* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer)
+        return;
+
+    std::unordered_set<uint32_t> seen{};
+    std::ostringstream oss;
+    bool first = true;
+    uint32_t emittedCount = 0;
+
+    auto resolveSchool = [](SpellItem* apSpell) -> const char* {
+        if (!apSpell)
+            return "Other";
+
+        auto containsIgnoreCase = [](const char* apHaystack, const char* apNeedle) -> bool {
+            if (!apHaystack || !apNeedle)
+                return false;
+            std::string h(apHaystack);
+            std::string n(apNeedle);
+            std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+            std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+            return h.find(n) != std::string::npos;
+        };
+
+        for (const EffectItem* pEffect : apSpell->listOfEffects)
+        {
+            if (!pEffect || !pEffect->pEffectSetting)
+                continue;
+            const EffectSetting* pMgef = pEffect->pEffectSetting;
+
+            // Verified archetypes from EffectSetting.h (offset 0xC0).
+            if (pMgef->eArchetype == EffectArchetypes::ArchetypeID::kSummonCreature
+                || pMgef->eArchetype == EffectArchetypes::ArchetypeID::kBoundWeapon
+                || pMgef->eArchetype == EffectArchetypes::ArchetypeID::kReanimate)
+                return "Conjuration";
+            if (pMgef->eArchetype == EffectArchetypes::ArchetypeID::kInvisibility)
+                return "Illusion";
+            if (pMgef->eArchetype == EffectArchetypes::ArchetypeID::kDetectLife)
+                return "Alteration";
+
+            // Verified keyword list checks (keywordForm.count sanity cap).
+            if (pMgef->keywordForm.count > 0 && pMgef->keywordForm.count <= 64 && pMgef->keywordForm.keywords)
+            {
+                for (uint32_t k = 0; k < pMgef->keywordForm.count; ++k)
+                {
+                    const BGSKeyword* pKw = pMgef->keywordForm.keywords[k];
+                    if (!pKw)
+                        continue;
+
+                    // Known vanilla keyword FormIDs (verified in MagicItem.cpp & Skyrim.esm).
+                    switch (pKw->formID)
+                    {
+                    case 0x0001CEAD: // MagicDamageFire
+                    case 0x0001CEAE: // MagicDamageFrost
+                    case 0x0001CEAF: // MagicDamageShock
+                        return "Destruction";
+                    case 0x0001CEB0: // MagicRestoreHealth
+                    case 0x0001EA69: // MagicWard
+                        return "Restoration";
+                    case 0x0001EA6F: // MagicInvisibility
+                        return "Illusion";
+                    default:
+                        break;
+                    }
+
+                    const char* pKwStr = const_cast<BGSKeyword*>(pKw)->keyword.AsAscii();
+                    if (containsIgnoreCase(pKwStr, "DamageFire") || containsIgnoreCase(pKwStr, "DamageFrost") || containsIgnoreCase(pKwStr, "DamageShock")
+                        || containsIgnoreCase(pKwStr, "Cloak") || containsIgnoreCase(pKwStr, "Rune") || containsIgnoreCase(pKwStr, "Wall"))
+                        return "Destruction";
+                    if (containsIgnoreCase(pKwStr, "RestoreHealth") || containsIgnoreCase(pKwStr, "Ward") || containsIgnoreCase(pKwStr, "TurnUndead")
+                        || containsIgnoreCase(pKwStr, "Heal"))
+                        return "Restoration";
+                    if (containsIgnoreCase(pKwStr, "Armor") || containsIgnoreCase(pKwStr, "Detect") || containsIgnoreCase(pKwStr, "Light")
+                        || containsIgnoreCase(pKwStr, "Paralyze") || containsIgnoreCase(pKwStr, "Telekinesis") || containsIgnoreCase(pKwStr, "Waterbreathing")
+                        || containsIgnoreCase(pKwStr, "Transmute") || containsIgnoreCase(pKwStr, "Flesh"))
+                        return "Alteration";
+                    if (containsIgnoreCase(pKwStr, "Invisib") || containsIgnoreCase(pKwStr, "Influence") || containsIgnoreCase(pKwStr, "Calm")
+                        || containsIgnoreCase(pKwStr, "Fear") || containsIgnoreCase(pKwStr, "Frenzy") || containsIgnoreCase(pKwStr, "Muffle")
+                        || containsIgnoreCase(pKwStr, "Clairvoyance") || containsIgnoreCase(pKwStr, "Courage") || containsIgnoreCase(pKwStr, "Rally"))
+                        return "Illusion";
+                    if (containsIgnoreCase(pKwStr, "Summon") || containsIgnoreCase(pKwStr, "Reanimate") || containsIgnoreCase(pKwStr, "Bound")
+                        || containsIgnoreCase(pKwStr, "SoulTrap") || containsIgnoreCase(pKwStr, "Banish"))
+                        return "Conjuration";
+                }
+            }
+        }
+
+        // Fallback by spell name for common vanilla spells lacking those keywords.
+        const char* pName = apSpell->GetName();
+        if (containsIgnoreCase(pName, "Flames") || containsIgnoreCase(pName, "Frostbite") || containsIgnoreCase(pName, "Sparks")
+            || containsIgnoreCase(pName, "Fire") || containsIgnoreCase(pName, "Ice") || containsIgnoreCase(pName, "Lightning"))
+            return "Destruction";
+        if (containsIgnoreCase(pName, "Heal") || containsIgnoreCase(pName, "Ward") || containsIgnoreCase(pName, "Turn"))
+            return "Restoration";
+        if (containsIgnoreCase(pName, "Flesh") || containsIgnoreCase(pName, "Candlelight") || containsIgnoreCase(pName, "Magelight")
+            || containsIgnoreCase(pName, "Detect") || containsIgnoreCase(pName, "Paralyz") || containsIgnoreCase(pName, "Transmute"))
+            return "Alteration";
+        if (containsIgnoreCase(pName, "Muffle") || containsIgnoreCase(pName, "Courage") || containsIgnoreCase(pName, "Fury")
+            || containsIgnoreCase(pName, "Calm") || containsIgnoreCase(pName, "Fear") || containsIgnoreCase(pName, "Clairvoyance")
+            || containsIgnoreCase(pName, "Invisib"))
+            return "Illusion";
+        if (containsIgnoreCase(pName, "Conjure") || containsIgnoreCase(pName, "Raise") || containsIgnoreCase(pName, "Bound")
+            || containsIgnoreCase(pName, "Soul Trap"))
+            return "Conjuration";
+
+        return "Other";
+    };
+
+    auto emitSpell = [&](SpellItem* apSpell) {
+        if (!apSpell || apSpell->formID == 0 || static_cast<uint8_t>(apSpell->formType) != 22u)
+            return;
+        // Filter out passive abilities (armor set bonuses, perks, racial passives), powers, diseases, and poisons.
+        // In SpellItem::Data, unk6C[2] is MagicSystem::SpellType (0 = kSpell).
+        // Also require a non-constant casting type (1 = Fire and Forget, 2 = Concentration).
+        const uint32_t cSpellType = apSpell->unk6C[2];
+        const uint32_t cCastingType = static_cast<uint32_t>(apSpell->eCastingType);
+        if (cSpellType != 0u || cCastingType == 0u)
+            return;
+        if (!seen.insert(apSpell->formID).second)
+            return;
+
+        const char* pRawName = apSpell->GetName();
+        std::string name = (pRawName && pRawName[0] != '\0') ? pRawName : "";
+        if (name.empty())
+            return;
+
+        std::replace(name.begin(), name.end(), '|', ' ');
+        std::replace(name.begin(), name.end(), ';', ' ');
+
+        const char* pSchool = resolveSchool(apSpell);
+        constexpr uint32_t cDifficulty = 1;
+        if (!first)
+            oss << ";";
+        first = false;
+        oss << std::hex << std::uppercase << apSpell->formID << std::dec << "|" << name << "|" << cDifficulty << "|" << pSchool;
+        ++emittedCount;
+    };
+
+    // Safely inspect player's base NPC spell list (with sanity cap).
+    if (pPlayer->baseForm && pPlayer->baseForm->formType == FormType::Npc)
+    {
+        if (auto* pNpc = Cast<TESNPC>(pPlayer->baseForm))
+        {
+            if (pNpc->spellList.lists && pNpc->spellList.lists->spells && pNpc->spellList.lists->spellCount <= 512)
+            {
+                for (uint32_t i = 0; i < pNpc->spellList.lists->spellCount; ++i)
+                {
+                    if (SpellItem* pSpell = pNpc->spellList.lists->spells[i])
+                        emitSpell(pSpell);
+                }
+            }
+        }
+    }
+
+    // Safely inspect player's dynamically learned spells.
+    // Note: BSTSmallArray<TESForm*> stores TESForm* inline when capacity < 0 (local buffer holds 1 pointer on x64),
+    // or a heap pointer to TESForm*[] when capacity >= 0. Avoid calling the buggy BSTSmallArray<T>::Get(i) helper.
+    const auto& added = pPlayer->addedSpells;
+    if (added.size > 0 && added.size <= 512)
+    {
+        const bool cIsInline = (added.capacity < 0);
+        const uint32_t cMaxInline = 1u;
+        if (cIsInline ? (added.size <= cMaxInline) : (added.data != nullptr))
+        {
+            TESForm* const* pEntries = cIsInline
+                ? reinterpret_cast<TESForm* const*>(&added.data)
+                : reinterpret_cast<TESForm* const*>(added.data);
+            for (uint32_t i = 0; i < added.size; ++i)
+            {
+                TESForm* pForm = pEntries[i];
+                if (pForm && static_cast<uint8_t>(pForm->formType) == 22u)
+                    emitSpell(Cast<SpellItem>(pForm));
+            }
+        }
+    }
+
+    spdlog::info("[SpellTeach] Emitted {} known local spells to UI", emittedCount);
+
+    auto pArgs = CefListValue::Create();
+    pArgs->SetString(0, oss.str());
+    m_pOverlay->ExecuteAsync("setLocalSpells", pArgs);
+}
+
+void OverlayService::OnNotifyDirectTradeState(const NotifyDirectTradeState& acMessage) noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    // Never confirm a transfer the local game cannot load.
+    if (acMessage.State == NotifyDirectTradeState::kActive)
+    {
+        for (const auto& item : acMessage.PartnerItems)
+        {
+            const uint32_t cId = m_world.GetModSystem().GetGameId(item.BaseId);
+            if (cId && TESForm::GetById(cId))
+                continue;
+            TradeActionRequest cancel{};
+            cancel.Action = TradeActionRequest::kCancel;
+            cancel.TargetPlayerId = acMessage.PartnerPlayerId;
+            m_transport.Send(cancel);
+            SendSystemMessage("Direct trade cancelled. A required plugin or item is missing.");
+            return;
+        }
+    }
+
+    auto pArgs = CefListValue::Create();
+    pArgs->SetInt(0, acMessage.State);
+    pArgs->SetInt(1, static_cast<int>(acMessage.PartnerPlayerId));
+    pArgs->SetString(2, acMessage.PartnerName.c_str());
+    pArgs->SetString(3, acMessage.StatusMessage.c_str());
+    pArgs->SetInt(4, static_cast<int>(acMessage.MyGold));
+    pArgs->SetInt(5, static_cast<int>(acMessage.PartnerGold));
+    pArgs->SetInt(6, acMessage.MyReady ? 1 : 0);
+    pArgs->SetInt(7, acMessage.PartnerReady ? 1 : 0);
+    pArgs->SetInt(8, acMessage.MyConfirmed ? 1 : 0);
+    pArgs->SetInt(9, acMessage.PartnerConfirmed ? 1 : 0);
+    pArgs->SetString(10, EncodeTradeItems(acMessage.MyItems));
+    pArgs->SetString(11, EncodeTradeItems(acMessage.PartnerItems));
+
+    if (acMessage.State == NotifyDirectTradeState::kPendingIncoming || acMessage.State == NotifyDirectTradeState::kPendingOutgoing || acMessage.State == NotifyDirectTradeState::kActive)
+    {
+        if (auto* pClient = m_pOverlay->GetClient())
+            static_cast<::OverlayClient*>(pClient)->SetUIVisible(true);
+    }
+    else
+    {
+        if (auto* pClient = m_pOverlay->GetClient())
+            static_cast<::OverlayClient*>(pClient)->SetUIVisible(false);
+    }
+    m_pOverlay->ExecuteAsync("tradeState", pArgs);
+}
+
+void OverlayService::OnNotifySpellTeach(const NotifySpellTeach& acMessage) noexcept
+{
+    if (!m_pOverlay)
+        return;
+
+    std::ostringstream spellHex;
+    spellHex << std::hex << std::uppercase << acMessage.SpellId.BaseId;
+
+    auto pArgs = CefListValue::Create();
+    pArgs->SetInt(0, acMessage.Action);
+    pArgs->SetInt(1, static_cast<int>(acMessage.TeacherPlayerId));
+    pArgs->SetString(2, acMessage.TeacherName.c_str());
+    pArgs->SetString(3, spellHex.str());
+    pArgs->SetString(4, acMessage.SpellName.c_str());
+    pArgs->SetInt(5, acMessage.Difficulty);
+
+    if (acMessage.Action == NotifySpellTeach::kStartMinigame || acMessage.Action == NotifySpellTeach::kPendingOffer)
+    {
+        if (auto* pClient = m_pOverlay->GetClient())
+            static_cast<::OverlayClient*>(pClient)->SetUIVisible(true);
+    }
+
+    m_pOverlay->ExecuteAsync("spellTeachState", pArgs);
 }

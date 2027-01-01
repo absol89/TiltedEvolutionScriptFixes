@@ -1211,6 +1211,14 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
 {
     Actor* pActivator = Cast<Actor>(apActivator);
 
+    // The queued activation event is too late to stop Skyrim from crediting a stolen item locally.
+    // The server rejects non-owner edits to player inventories, even with PvP enabled.
+    if (pActivator && pActivator == PlayerCharacter::Get() && pActivator->actorState.IsSneaking())
+    {
+        if (auto* pTarget = Cast<Actor>(apThis); pTarget && pTarget->GetExtension()->IsRemotePlayer())
+            return false;
+    }
+
     // Exclude books from activation since only reading them removes them from the cell
     // Note: Books are now unsynced 
     if (pActivator && apThis->baseForm->formType != FormType::Book)

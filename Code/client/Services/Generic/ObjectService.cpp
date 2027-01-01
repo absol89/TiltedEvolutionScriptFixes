@@ -31,6 +31,7 @@
 #include <Forms/BGSEncounterZone.h>
 #include <Forms/TESFaction.h>
 #include <Games/TES.h>
+#include <Games/ActorExtension.h>
 
 #include <inttypes.h>
 
@@ -315,6 +316,38 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     // Remember what the others see before the player takes anything
     if (cIsPersonalCorpse)
         inventoryService.OpenCorpse(pActor);
+
+    if (cIsLocalPlayer && m_transport.IsConnected() && pActor && pActor->GetExtension()->IsRemotePlayer())
+    {
+        // Hold Activate belongs to the revive channel while either player is down.
+        if (pActivator->actorState.IsSneaking() || pActor->actorState.IsBleedingOut() || m_world.GetPlayerService().IsLocalPlayerDowned())
+            return;
+
+        const float dx = pActivator->position.x - pActor->position.x;
+        const float dy = pActivator->position.y - pActor->position.y;
+        const float dz = pActivator->position.z - pActor->position.z;
+        if (dx * dx + dy * dy + dz * dz > 450.f * 450.f)
+            return;
+
+        auto view = m_world.view<FormIdComponent, PlayerComponent>();
+        for (const auto entity : view)
+        {
+            if (view.get<FormIdComponent>(entity).Id != pActor->formID)
+                continue;
+            const uint32_t cPlayerId = view.get<PlayerComponent>(entity).Id;
+            if (m_world.GetPlayerService().IsRemotePlayerDowned(cPlayerId))
+                return;
+            const auto& players = m_world.GetPartyService().GetPlayers();
+            const auto it = players.find(cPlayerId);
+            const char* pName = pActor->GetName();
+            String name = pName && *pName ? pName : "Prisoner";
+            if (it != players.end() && !it->second.empty())
+                name = it->second;
+            m_world.GetOverlayService().OpenInteractionWheel(cPlayerId, name);
+            break;
+        }
+        return;
+    }
 
     if (acEvent.ActivateFlag)
     {

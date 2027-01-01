@@ -27,6 +27,7 @@ public:
     ~TradeService() noexcept = default;
 
     TP_NOCOPYMOVE(TradeService);
+    bool IsPlayerBusy(Player* apPlayer) const noexcept;
 
 protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
@@ -82,7 +83,6 @@ private:
     void FinalizeTrade(TradeSession& aSession) noexcept;
     bool ValidateOffer(Player* apPlayer, const TiltedPhoques::Vector<Inventory::Entry>& aItems) const noexcept;
     Inventory* GetInventoryFor(Player* apPlayer) const noexcept;
-    bool IsPlayerBusy(Player* apPlayer) const noexcept;
     bool HasOutgoingInvite(Player* apPlayer) const noexcept;
     void RemoveInviteFor(Player* apPlayer, TradeCancelReason aReason, Player* apOriginator = nullptr) noexcept;
     void StartCountdown(TradeSession& aSession) noexcept;
