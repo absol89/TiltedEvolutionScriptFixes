@@ -4,6 +4,7 @@
 #include <Services/TransportService.h>
 #include <Services/PartyService.h>
 #include <Services/TradeService.h>
+#include <Services/PlayerService.h>
 #include <Services/CharacterService.h>
 #include <Services/OverlayService.h>
 #include <Services/CharacterService.h>
@@ -28,6 +29,8 @@ struct World : entt::registry
 
     PartyService& GetPartyService() noexcept { return ctx().at<PartyService>(); }
     const PartyService& GetPartyService() const noexcept { return ctx().at<const PartyService>(); }
+    PlayerService& GetPlayerService() noexcept { return ctx().at<PlayerService>(); }
+    const PlayerService& GetPlayerService() const noexcept { return ctx().at<const PlayerService>(); }
     CharacterService& GetCharacterService() noexcept { return ctx().at<CharacterService>(); }
     const CharacterService& GetCharacterService() const noexcept { return ctx().at<const CharacterService>(); }
     TradeService& GetTradeService() noexcept { return ctx().at<TradeService>(); }

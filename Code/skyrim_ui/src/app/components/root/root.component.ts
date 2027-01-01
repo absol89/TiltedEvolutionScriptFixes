@@ -16,6 +16,7 @@ import { ClientService } from '../../services/client.service';
 import { TradeUiService } from '../../services/trade-ui.service';
 import { DestroyService } from '../../services/destroy.service';
 import { PlayerUiService } from '../../services/player-ui.service';
+import { ReviveService } from '../../services/revive.service';
 import {
   SettingService,
   fontSizeToPixels,
@@ -58,7 +59,10 @@ export class RootComponent implements OnInit, OnDestroy {
   menuOpen$ = this.client.openingMenuChange.asObservable();
   inGame$ = this.client.inGameStateChange.asObservable();
   active$ = this.client.activationStateChange.asObservable();
-  connectionInProgress$ = this.client.isConnectionInProgressChange.asObservable();
+  connectionInProgress$ =
+    this.client.isConnectionInProgressChange.asObservable();
+  downedHud$ = this.revive.downedHud$.asObservable();
+  revivePrompt$ = this.revive.revivePrompt$.asObservable();
   revealingInProgress$ = false;
 
   @ViewChild('chat') private chatComp!: ChatComponent;
@@ -89,6 +93,7 @@ export class RootComponent implements OnInit, OnDestroy {
     // Created here so name tag settings reach the game as soon as the UI loads.
     private readonly playerUiService: PlayerUiService,
     private readonly client: ClientService,
+    private readonly revive: ReviveService,
     private readonly sound: SoundService,
     private readonly uiRepository: UiRepository,
     private readonly translocoService: TranslocoService,

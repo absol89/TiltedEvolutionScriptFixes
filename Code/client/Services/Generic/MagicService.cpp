@@ -463,6 +463,39 @@ void MagicService::OnNotifyAddTarget(const NotifyAddTarget& acMessage) noexcept
     if (pEffect->IsSlowEffect())
         pActor = PlayerCharacter::Get();
 
+    // Healing spell revive: if local player is downed in a party and receives a beneficial
+    // value-modifier heal effect from a party member, feed the heal-revive accumulator.
+    if (pActor == PlayerCharacter::Get() && pCaster && pCaster != pActor && pEffect && pEffect->pEffectSetting &&
+        pEffect->IsHealingEffect() && m_world.GetPlayerService().IsLocalPlayerDowned())
+    {
+        const uint32_t cFlags = pEffect->pEffectSetting->flags;
+        const bool cIsHostileOrDetrimental = (cFlags & 0x05u) != 0; // kHostile (0x01) | kDetrimental (0x04)
+        if (!cIsHostileOrDetrimental)
+        {
+            auto playerView = m_world.view<FormIdComponent, PlayerComponent>();
+            for (const auto entity : playerView)
+            {
+                if (playerView.get<FormIdComponent>(entity).Id == pCaster->formID)
+                {
+                    const uint32_t cCasterPlayerId = playerView.get<PlayerComponent>(entity).Id;
+                    String casterName = (pCaster->GetName() && pCaster->GetName()[0] != '\0') ? pCaster->GetName() : "";
+                    if (casterName.empty())
+                    {
+                        const auto& cPlayers = m_world.GetPartyService().GetPlayers();
+                        if (auto it = cPlayers.find(cCasterPlayerId); it != cPlayers.end() && !it->second.empty())
+                            casterName = it->second;
+                        else
+                            casterName = ("Prisoner (" + std::to_string(cCasterPlayerId) + ")").c_str();
+                    }
+                    const bool cIsConcentration = pEffect->pEffectSetting->castType == static_cast<uint32_t>(MagicSystem::CastingType::CONCENTRATION);
+                    const float cMag = (acMessage.Magnitude > 0.0f) ? acMessage.Magnitude : pEffect->data.fMagnitude;
+                    m_world.GetPlayerService().OnHealingSpellReceived(cCasterPlayerId, casterName, cMag, cIsConcentration);
+                    break;
+                }
+            }
+        }
+    }
+
     // A hit on another player only lands on that player's own client, the copy's health comes from there.
     const bool cIsAttackOnPlayer = data.IsAttackOnPlayer();
     if (cIsAttackOnPlayer && pActor->GetExtension()->IsRemotePlayer())

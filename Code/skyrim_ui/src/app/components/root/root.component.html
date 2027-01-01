@@ -10,6 +10,44 @@
   ></app-notification-popup-container>
 
   <app-notifications [@notifications]="!(active$ | async)"></app-notifications>
+  <ng-container *ngIf="revivePrompt$ | async as rp">
+    <ng-container *ngIf="rp.visible">
+      <div class="revive-prompt-hud" [class.holding]="rp.isHolding">
+        <div class="revive-prompt-label">
+          <span class="revive-key">E</span>
+          <span>{{ rp.isHolding ? 'Reviving' : 'Hold to revive' }} {{ rp.targetName }}</span>
+          <ng-container *ngIf="rp.isHolding">
+            <span class="revive-pct">{{ rp.progressPercent }}%</span>
+          </ng-container>
+        </div>
+        <div class="revive-progress-track">
+          <div class="revive-progress-fill" [style.width.%]="rp.progressPercent"></div>
+        </div>
+      </div>
+    </ng-container>
+  </ng-container>
+  <ng-container *ngIf="downedHud$ | async as dh">
+    <ng-container *ngIf="dh.active">
+      <div class="downed-bleedout-hud" [class.giving-up]="dh.givingUp" [class.being-revived]="dh.reviveProgress > 0">
+        <ng-container *ngIf="dh.reviveProgress > 0 && dh.reviverName">
+          <div class="downed-title revive">Revived by {{ dh.reviverName }} ({{ dh.reviveProgress }}%)</div>
+          <div class="downed-track revive">
+            <div class="downed-fill revive" [style.width.%]="dh.reviveProgress"></div>
+          </div>
+        </ng-container>
+        <ng-container *ngIf="!(dh.reviveProgress > 0 && dh.reviverName)">
+          <div class="downed-title">DOWNED — {{ dh.remainingSeconds | number:'1.0-0' }}s</div>
+          <div class="downed-track">
+            <div class="downed-fill" [style.width.%]="(dh.remainingSeconds / (dh.maxSeconds || 45)) * 100"></div>
+          </div>
+          <div class="downed-hint">
+            <span class="hint-key">SPACE</span>
+            <span>{{ dh.givingUp ? 'Giving up...' : 'Hold to bleed out faster' }}</span>
+          </div>
+        </ng-container>
+      </div>
+    </ng-container>
+  </ng-container>
   <div
     #controls
     [@controls]="active$ | async"

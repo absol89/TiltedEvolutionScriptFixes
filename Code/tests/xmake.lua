@@ -3,7 +3,7 @@ target("TPTests")
     set_kind("binary")
     set_group("Tests")
     add_includedirs(
-        ".", "../encoding", "../client")
+        ".", "../encoding", "../client", "../common")
     add_headerfiles("**.h")
     add_files("*.cpp")
     add_files("../common/DateTime.cpp")
