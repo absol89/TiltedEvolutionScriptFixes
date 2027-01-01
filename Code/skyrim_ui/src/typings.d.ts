@@ -352,6 +352,9 @@ interface SkyrimTogether {
     event: 'openInteractionWheel',
     callback: (targetPlayerId: number, targetName: string) => void,
   ): void;
+  on(event: 'pickpocketChoices', callback: (target: number, ticket: number, items: string) => void): void;
+  off(event: 'pickpocketChoices', callback: (target: number, ticket: number, items: string) => void): void;
+  pickpocketItem(target: number, ticket: number, slot: number): void;
   on(event: 'setTradeInventory', callback: (encoded: string) => void): void;
   on(event: 'setLocalSpells', callback: (encoded: string) => void): void;
   on(

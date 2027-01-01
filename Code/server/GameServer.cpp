@@ -37,6 +37,8 @@ Console::Setting uDifficulty{"Gameplay:uDifficulty", "Difficulty for all players
 Console::Setting bEnableGreetings{"Gameplay:bEnableGreetings", "Enables NPC greetings (disabled by default since they can be spammy with dialogue sync)", false};
 Console::Setting bEnablePvp{"Gameplay:bEnablePvp", "Enables pvp", false};
 Console::Setting bSyncPlayerHomes{"Gameplay:bSyncPlayerHomes", "Sync chests and displays in player homes and other NoResetZones", false};
+Console::Setting bPlayerPickpocketing{
+    "Gameplay:bPlayerPickpocketing", "Allow sneaking players to steal eligible items from other players, independently of PvP", false, Console::SettingsFlags::kLocked};
 Console::Setting bPersonalContainerLoot{
     "Gameplay:bPersonalContainerLoot", "Give each player their own contents in chests and other containers. Items can't be passed through them then", false,
     Console::SettingsFlags::kLocked};
@@ -166,6 +168,7 @@ ServerSettings GetSettings()
     settings.GreetingsEnabled = bEnableGreetings;
     settings.PvpEnabled = bEnablePvp;
     settings.SyncPlayerHomes = bSyncPlayerHomes;
+    settings.PlayerPickpocketing = bPlayerPickpocketing;
     settings.PersonalContainerLoot = bPersonalContainerLoot;
     settings.PersonalCorpseLoot = bPersonalCorpseLoot;
     settings.DeathSystemEnabled = bEnableDeathSystem;

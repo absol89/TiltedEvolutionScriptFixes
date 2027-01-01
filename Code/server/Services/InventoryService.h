@@ -6,6 +6,7 @@ struct World;
 struct UpdateEvent;
 struct RequestObjectInventoryChanges;
 struct RequestInventoryChanges;
+struct PickpocketRequest;
 struct RequestInventorySnapshot;
 struct RequestEquipmentChanges;
 struct DrawWeaponRequest;
@@ -37,7 +38,11 @@ public:
     void OnWeaponDrawnRequest(const PacketEvent<DrawWeaponRequest>& acMessage) noexcept;
 
 private:
+    void OnPickpocket(const PacketEvent<PickpocketRequest>& acMessage) noexcept;
+
     World& m_world;
+    uint32_t m_nextTicket{};
+    entt::scoped_connection m_pickpocketConnection;
 
     entt::scoped_connection m_inventoryChangeConnection;
     entt::scoped_connection m_inventorySnapshotConnection;

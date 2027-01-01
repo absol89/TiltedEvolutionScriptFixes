@@ -2689,6 +2689,7 @@ void CharacterService::RunLocalUpdates() const noexcept
     movementMessage.Tick = m_transport.GetClock().GetCurrentTick();
 
     const auto* pPlayer = PlayerCharacter::Get();
+    movementMessage.PlayerSneaking = pPlayer && pPlayer->actorState.IsSneaking();
     auto animatedLocalView = m_world.view<LocalComponent, LocalAnimationComponent, FormIdComponent>();
 
     for (auto entity : animatedLocalView)

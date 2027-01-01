@@ -22,9 +22,10 @@ struct ClientReferencesMoveRequest final : ClientMessage
     void SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) const noexcept override;
     void DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept override;
 
-    bool operator==(const ClientReferencesMoveRequest& acRhs) const noexcept { return Updates == acRhs.Updates && Tick == acRhs.Tick && GetOpcode() == acRhs.GetOpcode(); }
+    bool operator==(const ClientReferencesMoveRequest& acRhs) const noexcept { return PlayerSneaking == acRhs.PlayerSneaking && Updates == acRhs.Updates && Tick == acRhs.Tick && GetOpcode() == acRhs.GetOpcode(); }
 
     // Synchronized clock tick at which the owner captured the snapshot
     uint64_t Tick{};
+    bool PlayerSneaking{};
     TiltedPhoques::Map<uint32_t, Movement> Updates{};
 };

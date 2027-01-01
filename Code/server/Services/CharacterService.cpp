@@ -525,6 +525,13 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
         auto& cellIdComponent = view.get<CellIdComponent>(*itor);
         const auto& characterComponent = view.get<CharacterComponent>(*itor);
 
+        if (characterComponent.IsPlayer() && message.Tick > movementComponent.InteractionTick)
+        {
+            movementComponent.InteractionTick = message.Tick;
+            movementComponent.ReceivedAt = GameServer::Get()->GetTick();
+            movementComponent.Sneaking = message.PlayerSneaking;
+        }
+
         movementComponent.Tick = message.Tick;
         movementComponent.Position = movement.Position;
         movementComponent.Rotation = glm::vec3(movement.Rotation.x, 0.f, movement.Rotation.y);

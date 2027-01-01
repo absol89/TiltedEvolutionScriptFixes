@@ -14,6 +14,7 @@
 #include <Messages/AssignObjectsRequest.h>
 #include <Messages/AssignObjectsResponse.h>
 #include <Messages/ActivateRequest.h>
+#include <Messages/PickpocketRequest.h>
 #include <Messages/NotifyActivate.h>
 #include <Messages/LockChangeRequest.h>
 #include <Messages/NotifyLockChange.h>
@@ -316,6 +317,25 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     // Remember what the others see before the player takes anything
     if (cIsPersonalCorpse)
         inventoryService.OpenCorpse(pActor);
+
+    if (acEvent.Pickpocket)
+    {
+        if (!cIsLocalPlayer || !pActor || !pActor->GetExtension()->IsRemotePlayer() || !m_transport.IsConnected() ||
+            !m_world.GetServerSettings().PlayerPickpocketing || !pActivator->actorState.IsSneaking() || m_world.GetPlayerService().IsLocalPlayerDowned())
+            return;
+
+        auto view = m_world.view<FormIdComponent, PlayerComponent>();
+        for (const auto entity : view)
+        {
+            if (view.get<FormIdComponent>(entity).Id != pActor->formID)
+                continue;
+            PickpocketRequest request{};
+            request.TargetPlayerId = view.get<PlayerComponent>(entity).Id;
+            m_transport.Send(request);
+            break;
+        }
+        return;
+    }
 
     if (cIsLocalPlayer && m_transport.IsConnected() && pActor && pActor->GetExtension()->IsRemotePlayer())
     {

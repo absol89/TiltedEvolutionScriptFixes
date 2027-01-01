@@ -43,6 +43,7 @@ void ProcessHandler::OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<C
     m_pCoreObject->SetValue("closeInteractionWheel", CefV8Value::CreateFunction("closeInteractionWheel", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("requestLocalInventory", CefV8Value::CreateFunction("requestLocalInventory", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("requestLocalSpells", CefV8Value::CreateFunction("requestLocalSpells", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
+    m_pCoreObject->SetValue("pickpocketItem", CefV8Value::CreateFunction("pickpocketItem", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("tradeAction", CefV8Value::CreateFunction("tradeAction", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("spellTeachAction", CefV8Value::CreateFunction("spellTeachAction", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
 }

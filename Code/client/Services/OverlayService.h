@@ -26,6 +26,7 @@ struct NotifyPlayerLevel;
 struct NotifyPlayerCellChanged;
 struct NotifyTeleport;
 struct NotifyPlayerHealthUpdate;
+struct NotifyPickpocket;
 struct NotifyDirectTradeState;
 struct NotifySpellTeach;
 enum ChatMessageTypes;
@@ -91,6 +92,7 @@ protected:
     void OnNotifyPlayerHealthUpdate(const NotifyPlayerHealthUpdate& acMessage) noexcept;
     void OnPartyJoinedEvent(const PartyJoinedEvent& acEvent) noexcept;
     void OnPartyLeftEvent(const PartyLeftEvent& acEvent) noexcept;
+    void OnNotifyPickpocket(const NotifyPickpocket& acMessage) noexcept;
     void OnNotifyDirectTradeState(const NotifyDirectTradeState& acMessage) noexcept;
     void OnNotifySpellTeach(const NotifySpellTeach& acMessage) noexcept;
 
@@ -135,6 +137,7 @@ private:
     entt::scoped_connection m_playerHealthConnection;
     entt::scoped_connection m_partyJoinedConnection;
     entt::scoped_connection m_partyLeftConnection;
+    entt::scoped_connection m_pickpocketConnection;
     entt::scoped_connection m_tradeStateConnection;
     entt::scoped_connection m_spellTeachConnection;
 };

@@ -717,6 +717,7 @@ TEST_CASE("Packets", "[encoding.packets]")
     {
         ClientReferencesMoveRequest sendMessage, recvMessage;
         sendMessage.Tick = 1712345678901;
+        sendMessage.PlayerSneaking = true;
         auto& move = sendMessage.Updates[1];
         move.Position.x = 1234.5f;
         move.Direction = 0.75f;
@@ -1304,5 +1305,68 @@ TEST_CASE("Direct trades use separate messages and preserve plugin IDs", "[encod
         REQUIRE(message);
         REQUIRE(message->GetOpcode() == state.GetOpcode());
         REQUIRE(*CastUnique<NotifyDirectTradeState>(std::move(message)) == state);
+    }
+}
+
+TEST_CASE("Player pickpocketing defaults off independently of PvP", "[encoding.server_settings]")
+{
+    REQUIRE_FALSE(ServerSettings{}.PlayerPickpocketing);
+    for (const bool cPvp : {false, true})
+    {
+        for (const bool cTheft : {false, true})
+        {
+            ServerSettings settings{};
+            settings.PvpEnabled = cPvp;
+            settings.PlayerPickpocketing = cTheft;
+            Buffer buffer(128);
+            Buffer::Writer writer(&buffer);
+            settings.Serialize(writer);
+            ServerSettings received{};
+            Buffer::Reader reader(&buffer);
+            received.Deserialize(reader);
+            REQUIRE(received.PvpEnabled == cPvp);
+            REQUIRE(received.PlayerPickpocketing == cTheft);
+        }
+    }
+}
+
+TEST_CASE("Pickpocket selections refer to server slots", "[encoding.pickpocket]")
+{
+    Buffer buffer(1024);
+    Buffer::Writer writer(&buffer);
+    Buffer::Reader reader(&buffer);
+
+    SECTION("Inspect and select")
+    {
+        PickpocketRequest request;
+        request.TargetPlayerId = 42;
+        request.Ticket = 0x7FFFFFFF;
+        request.Slot = 31;
+        request.Serialize(writer);
+        auto result = ClientMessageFactory{}.Extract(reader);
+        REQUIRE(result);
+        REQUIRE(result->GetOpcode() == PickpocketRequest::Opcode);
+        auto decoded = CastUnique<PickpocketRequest>(std::move(result));
+        REQUIRE(decoded->TargetPlayerId == 42);
+        REQUIRE(decoded->Ticket == request.Ticket);
+        REQUIRE(decoded->Slot == 31);
+    }
+
+    SECTION("Bounded list")
+    {
+        NotifyPickpocket notify;
+        notify.TargetPlayerId = 42;
+        notify.Ticket = 17;
+        for (uint32_t i = 0; i <= NotifyPickpocket::kMaxItems; ++i)
+            notify.Items.emplace_back(3, 100 + i);
+        notify.Serialize(writer);
+        auto result = ServerMessageFactory{}.Extract(reader);
+        REQUIRE(result);
+        REQUIRE(result->GetOpcode() == NotifyPickpocket::Opcode);
+        auto decoded = CastUnique<NotifyPickpocket>(std::move(result));
+        REQUIRE(decoded->TargetPlayerId == 42);
+        REQUIRE(decoded->Ticket == 17);
+        REQUIRE(decoded->Items.size() == NotifyPickpocket::kMaxItems);
+        REQUIRE(decoded->Items.back() == GameId(3, 131));
     }
 }

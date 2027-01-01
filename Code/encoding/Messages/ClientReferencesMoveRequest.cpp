@@ -4,6 +4,7 @@
 void ClientReferencesMoveRequest::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 {
     Serialization::WriteVarInt(aWriter, Tick);
+    Serialization::WriteBool(aWriter, PlayerSneaking);
     Serialization::WriteVarInt(aWriter, Updates.size());
 
     for (const auto& kvp : Updates)
@@ -18,6 +19,7 @@ void ClientReferencesMoveRequest::DeserializeRaw(TiltedPhoques::Buffer::Reader& 
     ClientMessage::DeserializeRaw(aReader);
 
     Tick = Serialization::ReadVarInt(aReader);
+    PlayerSneaking = Serialization::ReadBool(aReader);
     const auto count = Serialization::ReadVarInt(aReader);
 
     for (auto i = 0u; i < count; ++i)

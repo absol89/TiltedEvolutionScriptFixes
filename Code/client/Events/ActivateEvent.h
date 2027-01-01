@@ -36,4 +36,5 @@ struct ActivateEvent
     uint8_t Unk1;
     TESObjectREFR::OpenState PreActivationOpenState;
     bool ActivateFlag;
+    bool Pickpocket{};
 };

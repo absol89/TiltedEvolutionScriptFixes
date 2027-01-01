@@ -13,6 +13,7 @@
 #include <Messages/SendChatMessageRequest.h>
 #include <Messages/TeleportRequest.h>
 #include <Messages/TradeActionRequest.h>
+#include <Messages/PickpocketRequest.h>
 #include <Messages/SpellTeachActionRequest.h>
 #include <Messages/PlayerRespawnRequest.h>
 
@@ -189,6 +190,19 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
         else if (eventName == "requestLocalSpells")
         {
             World::Get().GetRunner().Queue([]() { World::Get().GetOverlayService().PushLocalSpellsToUI(); });
+        }
+        else if (eventName == "pickpocketItem")
+        {
+            PickpocketRequest request{};
+            request.TargetPlayerId = static_cast<uint32_t>(eventArgs->GetInt(0));
+            request.Ticket = static_cast<uint32_t>(eventArgs->GetInt(1));
+            request.Slot = static_cast<uint8_t>(eventArgs->GetInt(2));
+            World::Get().GetRunner().Queue([request]() {
+                auto* pPlayer = PlayerCharacter::Get();
+                auto& world = World::Get();
+                if (pPlayer && pPlayer->actorState.IsSneaking() && world.GetServerSettings().PlayerPickpocketing && world.GetTransport().IsConnected())
+                    world.GetTransport().Send(request);
+            });
         }
         else if (eventName == "tradeAction")
         {

@@ -12,6 +12,14 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
+## Optional player pickpocketing on API-playtest
+
+Player theft defaults to off. Server hosts can enable it independently of PvP by setting `bPlayerPickpocketing=true` under `[Gameplay]` before starting the server. Use matching server and client builds, including the UI. The option applies to party members too.
+
+Sneak close behind a player and press Activate to open the picker. Stay behind them and choose one item, or press Escape to cancel. A successful theft starts a 30-second cooldown. The server checks both players again when you choose. Both must be alive, in the same cell, within 160 game units and outside either trading interface.
+
+The picker lists up to 32 ordinary stacks. It leaves the last copy and excludes equipped, customized, quest-flagged and protected unique items. The server uses synchronized inventories and movement. This interaction does not run Skyrim's NPC skill roll, crime or skill XP systems. NPC pickpocketing is unchanged.
+
 ## v1.8.7-19 playtest
 This build (tag `v1.8.7-19`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first section below lists the changes compared to `v1.8.7-18`. The changes in -18 and -17 and the features and fixes from earlier playtests follow after it. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list only offers *Join* on an exact match.
 

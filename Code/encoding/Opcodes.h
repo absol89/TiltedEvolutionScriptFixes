@@ -75,6 +75,7 @@ enum ClientOpcode : unsigned char
     kRevivePlayerRequest,
     kTradeActionRequest,
     kSpellTeachActionRequest,
+    kPickpocketRequest,
     kClientOpcodeMax
 };
 
@@ -157,5 +158,6 @@ enum ServerOpcode : unsigned char
     kNotifyTeachSpell,
     kNotifyDirectTradeState,
     kNotifySpellTeach,
+    kNotifyPickpocket,
     kServerOpcodeMax
 };

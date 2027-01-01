@@ -31,6 +31,7 @@
 #include <Messages/NotifyTeleport.h>
 #include <Messages/RequestPlayerHealthUpdate.h>
 #include <Messages/NotifyPlayerHealthUpdate.h>
+#include <Messages/NotifyPickpocket.h>
 #include <Messages/NotifyDirectTradeState.h>
 #include <Messages/TradeActionRequest.h>
 #include <Structs/TradeValidation.h>
@@ -206,6 +207,7 @@ OverlayService::OverlayService(World& aWorld, TransportService& transport, entt:
     m_playerHealthConnection = aDispatcher.sink<NotifyPlayerHealthUpdate>().connect<&OverlayService::OnNotifyPlayerHealthUpdate>(this);
     m_partyJoinedConnection = aDispatcher.sink<PartyJoinedEvent>().connect<&OverlayService::OnPartyJoinedEvent>(this);
     m_partyLeftConnection = aDispatcher.sink<PartyLeftEvent>().connect<&OverlayService::OnPartyLeftEvent>(this);
+    m_pickpocketConnection = aDispatcher.sink<NotifyPickpocket>().connect<&OverlayService::OnNotifyPickpocket>(this);
     m_tradeStateConnection = aDispatcher.sink<NotifyDirectTradeState>().connect<&OverlayService::OnNotifyDirectTradeState>(this);
     m_spellTeachConnection = aDispatcher.sink<NotifySpellTeach>().connect<&OverlayService::OnNotifySpellTeach>(this);
 }
@@ -996,6 +998,41 @@ void OverlayService::PushLocalSpellsToUI() noexcept
     auto pArgs = CefListValue::Create();
     pArgs->SetString(0, oss.str());
     m_pOverlay->ExecuteAsync("setLocalSpells", pArgs);
+}
+
+void OverlayService::OnNotifyPickpocket(const NotifyPickpocket& acMessage) noexcept
+{
+    const auto* pPlayer = PlayerCharacter::Get();
+    if (!m_pOverlay || !m_inGame || m_active || !pPlayer || !pPlayer->actorState.IsSneaking() ||
+        !m_world.GetServerSettings().PlayerPickpocketing || !acMessage.Ticket)
+        return;
+
+    std::ostringstream choices;
+    for (size_t i = 0; i < acMessage.Items.size(); ++i)
+    {
+        const uint32_t cId = m_world.GetModSystem().GetGameId(acMessage.Items[i]);
+        auto* pForm = cId ? TESForm::GetById(cId) : nullptr;
+        const char* pName = pForm ? pForm->GetName() : nullptr;
+        if (!pName || !*pName)
+            continue;
+        std::string name(pName);
+        std::replace(name.begin(), name.end(), ';', ' ');
+        std::replace(name.begin(), name.end(), '|', ' ');
+        choices << i << "|" << name << ";";
+    }
+    if (choices.str().empty())
+    {
+        SendSystemMessage("No eligible items are available on this client.");
+        return;
+    }
+
+    auto args = CefListValue::Create();
+    args->SetInt(0, static_cast<int>(acMessage.TargetPlayerId));
+    args->SetInt(1, static_cast<int>(acMessage.Ticket));
+    args->SetString(2, choices.str());
+    if (auto* pClient = m_pOverlay->GetClient())
+        static_cast<::OverlayClient*>(pClient)->SetUIVisible(true);
+    m_pOverlay->ExecuteAsync("pickpocketChoices", args);
 }
 
 void OverlayService::OnNotifyDirectTradeState(const NotifyDirectTradeState& acMessage) noexcept

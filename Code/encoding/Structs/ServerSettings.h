@@ -16,6 +16,7 @@ struct ServerSettings
     bool SyncPlayerHomes{};
     bool PersonalContainerLoot{};
     bool PersonalCorpseLoot{};
+    bool PlayerPickpocketing{};
     bool DeathSystemEnabled{};
     bool SyncPlayerCalendar{};
     bool AutoPartyJoin{};

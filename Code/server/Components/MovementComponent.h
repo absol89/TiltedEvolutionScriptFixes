@@ -13,4 +13,8 @@ struct MovementComponent
     glm::vec3 Rotation;
     AnimationVariables Variables;
     float Direction;
+    // Last owner snapshot used for player interactions. Do not refresh it with out-of-order movement.
+    uint64_t InteractionTick{};
+    uint64_t ReceivedAt{};
+    bool Sneaking{};
 };

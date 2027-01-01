@@ -20,6 +20,7 @@ import { DropdownComponent } from './components/dropdown/dropdown.component';
 import { ErrorComponent } from './components/error/error.component';
 import { GroupComponent } from './components/group/group.component';
 import { InteractionWheelComponent } from './components/interaction-wheel/interaction-wheel.component';
+import { PickpocketComponent } from './components/pickpocket/pickpocket.component';
 import { TradeWindowComponent } from './components/trade-window/trade-window.component';
 import { ArcaneResonanceComponent } from './components/arcane-resonance/arcane-resonance.component';
 import { LoadingComponent } from './components/loading/loading.component';
@@ -68,6 +69,7 @@ import { TranslocoRootModule } from './transloco-root.module';
     GroupComponent,
     InteractionWheelComponent,
     TradeWindowComponent,
+    PickpocketComponent,
     ArcaneResonanceComponent,
     LoadingComponent,
     NotificationPopupComponent,

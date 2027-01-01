@@ -1216,7 +1216,15 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
     if (pActivator && pActivator == PlayerCharacter::Get() && pActivator->actorState.IsSneaking())
     {
         if (auto* pTarget = Cast<Actor>(apThis); pTarget && pTarget->GetExtension()->IsRemotePlayer())
+        {
+            if (World::Get().GetServerSettings().PlayerPickpocketing)
+            {
+                ActivateEvent event(apThis, pActivator, nullptr, 0, false, aUnk1, TESObjectREFR::kNone);
+                event.Pickpocket = true;
+                World::Get().GetRunner().Trigger(std::move(event));
+            }
             return false;
+        }
     }
 
     // Exclude books from activation since only reading them removes them from the cell
