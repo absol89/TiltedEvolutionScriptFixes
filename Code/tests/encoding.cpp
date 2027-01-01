@@ -1133,3 +1133,22 @@ TEST_CASE("Mod message rejects an unknown audience", "[encoding.mod_message]")
     received.DeserializeRaw(reader);
     REQUIRE(received.Channel.empty());
 }
+
+TEST_CASE("Personal container loot setting", "[encoding.server_settings]")
+{
+    for (const bool cIsPersonal : {false, true})
+    {
+        ServerSettings sendSettings{}, recvSettings{};
+        sendSettings.PersonalContainerLoot = cIsPersonal;
+        sendSettings.SyncPlayerHomes = !cIsPersonal;
+
+        Buffer buff(1000);
+        Buffer::Writer writer(&buff);
+        sendSettings.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+        recvSettings.Deserialize(reader);
+
+        REQUIRE(sendSettings == recvSettings);
+    }
+}
