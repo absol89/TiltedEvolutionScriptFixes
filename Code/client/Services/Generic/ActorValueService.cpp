@@ -3,6 +3,7 @@
 #include <Systems/RemoteDeathSystem.h>
 
 #include <Services/ActorValueService.h>
+#include <Services/InventoryService.h>
 #include <World.h>
 #include <Forms/ActorValueInfo.h>
 #include <Games/References.h>
@@ -314,6 +315,8 @@ void ActorValueService::RunDeathStateUpdates() noexcept
         if (isDead != localComponent.IsDead)
         {
             localComponent.IsDead = isDead;
+            if (!isDead)
+                m_world.ctx().at<InventoryService>().ForgetLoot(pActor, localComponent.Id);
 
             spdlog::info("Sending death state {} for local actor {:X}, server id: {:X}", isDead, pActor->formID, localComponent.Id);
 
@@ -489,6 +492,8 @@ void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessa
 
     const auto* pFormId = m_world.try_get<FormIdComponent>(*entity);
     Actor* pActor = pFormId ? Cast<Actor>(TESForm::GetById(pFormId->Id)) : nullptr;
+    if (pActor && !acMessage.IsDead)
+        m_world.ctx().at<InventoryService>().ForgetLoot(pActor, acMessage.Id);
     if (!m_world.any_of<WaitingFor3D>(*entity))
         RemoteDeathSystem::Apply(pActor, acMessage.IsDead);
 }

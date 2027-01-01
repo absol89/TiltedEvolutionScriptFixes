@@ -66,6 +66,15 @@ struct CharacterService
     // Runtime form ids from before a save load or a new session no longer name the same actors.
     void ClearAbsorbedDragonCleanups() noexcept { m_pendingDragonCleanups.clear(); }
 
+    /**
+     * @brief Call after giving an actor its owner's inventory, so a pending rebuild doesn't bring the old one back.
+     */
+    void OnInventoryApplied(const Actor* apActor, const Inventory& acInventory, bool aIsDead) noexcept;
+    /**
+     * @brief Does the same for a single item that was added or removed by another player.
+     */
+    void OnInventoryItemApplied(const Actor* apActor, const Inventory::Entry& acItem) noexcept;
+
     void OnActorAdded(const ActorAddedEvent& acEvent) noexcept;
     void OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept;
     void OnUpdate(const UpdateEvent& acUpdateEvent) noexcept;
@@ -127,6 +136,7 @@ private:
     Actor* CreateCharacterForEntity(entt::entity aEntity) const noexcept;
     ActorData BuildActorData(Actor* apActor) const noexcept;
     void ApplyLeveledNpcPick(Actor* apActor, const GameId& acPickId) const noexcept;
+    void RestoreConformedInventory(Actor* apActor) noexcept;
     void ProcessLeveledConforms() noexcept;
     void RunStandingBodyRepairs() noexcept;
     void RunRemoteCorpseRagdolls() noexcept;
@@ -178,6 +188,14 @@ private:
     };
     Vector<PendingDragonCleanup> m_pendingDragonCleanups{};
     std::chrono::steady_clock::time_point m_lastDragonCleanup{};
+
+    // What an actor carried before its base was rebuilt. The new base adds its own items on top.
+    struct ConformedInventory
+    {
+        Inventory Content{};
+        bool IsDead{};
+    };
+    mutable Map<uint32_t, ConformedInventory> m_conformedInventories{};
 
     entt::scoped_connection m_referenceAddedConnection;
     entt::scoped_connection m_referenceRemovedConnection;

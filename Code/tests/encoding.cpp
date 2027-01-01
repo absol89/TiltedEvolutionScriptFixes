@@ -16,6 +16,7 @@
 #include <Messages/ClientMessageFactory.h>
 #include <Messages/ServerMessageFactory.h>
 #include <Messages/ModMessage.h>
+#include <Structs/CorpseLoot.h>
 #include <Structs/Vector2_NetQuantize.h>
 
 #include <TiltedCore/Math.hpp>
@@ -1120,6 +1121,45 @@ TEST_CASE("StringCache", "[encoding.string_cache]")
     }
 }
 
+TEST_CASE("CorpseLoot", "[encoding.corpse_loot]")
+{
+    Inventory::Entry item{};
+    item.BaseId = GameId(4, 42);
+    item.Count = 2;
+
+    Inventory shared{};
+    shared.AddOrRemoveEntry(item);
+
+    GIVEN("A corpse nobody looted here")
+    {
+        const CorpseLoot cLoot{};
+        REQUIRE(cLoot.Select(shared) == shared);
+    }
+
+    GIVEN("A corpse the local player emptied")
+    {
+        CorpseLoot loot{};
+        loot.Shared = shared;
+        loot.Remaining = Inventory{};
+
+        // It isn't filled again by what the others still have
+        REQUIRE(loot.Select(shared).Entries.empty());
+        REQUIRE(loot.Shared->GetEntryCountById(item.BaseId) == 2);
+
+        // An item that is already gone doesn't get a negative count
+        item.Count = -1;
+        loot.ApplySharedChange(item);
+        REQUIRE(loot.Select(shared).Entries.empty());
+        REQUIRE(loot.Shared->GetEntryCountById(item.BaseId) == 1);
+
+        // A new item is for everyone
+        item.Count = 1;
+        loot.ApplySharedChange(item);
+        REQUIRE(loot.Select(shared).GetEntryCountById(item.BaseId) == 1);
+        REQUIRE(loot.Shared->GetEntryCountById(item.BaseId) == 2);
+    }
+}
+
 TEST_CASE("Mod message rejects an unknown audience", "[encoding.mod_message]")
 {
     SendModMessageRequest message;
@@ -1134,12 +1174,13 @@ TEST_CASE("Mod message rejects an unknown audience", "[encoding.mod_message]")
     REQUIRE(received.Channel.empty());
 }
 
-TEST_CASE("Personal container loot setting", "[encoding.server_settings]")
+TEST_CASE("Personal container and corpse loot setting", "[encoding.server_settings]")
 {
     for (const bool cIsPersonal : {false, true})
     {
         ServerSettings sendSettings{}, recvSettings{};
         sendSettings.PersonalContainerLoot = cIsPersonal;
+        sendSettings.PersonalCorpseLoot = !cIsPersonal;
         sendSettings.SyncPlayerHomes = !cIsPersonal;
 
         Buffer buff(1000);

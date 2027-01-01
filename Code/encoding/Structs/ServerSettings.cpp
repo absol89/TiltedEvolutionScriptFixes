@@ -6,7 +6,7 @@ using TiltedPhoques::Serialization;
 bool ServerSettings::operator==(const ServerSettings& acRhs) const noexcept
 {
     return Difficulty == acRhs.Difficulty && GreetingsEnabled == acRhs.GreetingsEnabled && PvpEnabled == acRhs.PvpEnabled && SyncPlayerHomes == acRhs.SyncPlayerHomes && DeathSystemEnabled == acRhs.DeathSystemEnabled && AutoPartyJoin == acRhs.AutoPartyJoin && ItemDropsEnabled == acRhs.ItemDropsEnabled && ConsoleCommandsAllowed == acRhs.ConsoleCommandsAllowed && VoipEnabled == acRhs.VoipEnabled &&
-           PersonalContainerLoot == acRhs.PersonalContainerLoot && PartyDamageScaling == acRhs.PartyDamageScaling;
+           PersonalContainerLoot == acRhs.PersonalContainerLoot && PersonalCorpseLoot == acRhs.PersonalCorpseLoot && PartyDamageScaling == acRhs.PartyDamageScaling;
 }
 
 bool ServerSettings::operator!=(const ServerSettings& acRhs) const noexcept
@@ -21,6 +21,7 @@ void ServerSettings::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noe
     Serialization::WriteBool(aWriter, PvpEnabled);
     Serialization::WriteBool(aWriter, SyncPlayerHomes);
     Serialization::WriteBool(aWriter, PersonalContainerLoot);
+    Serialization::WriteBool(aWriter, PersonalCorpseLoot);
     Serialization::WriteBool(aWriter, DeathSystemEnabled);
     Serialization::WriteBool(aWriter, SyncPlayerCalendar);
     Serialization::WriteBool(aWriter, AutoPartyJoin);
@@ -37,6 +38,7 @@ void ServerSettings::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcep
     PvpEnabled = Serialization::ReadBool(aReader);
     SyncPlayerHomes = Serialization::ReadBool(aReader);
     PersonalContainerLoot = Serialization::ReadBool(aReader);
+    PersonalCorpseLoot = Serialization::ReadBool(aReader);
     DeathSystemEnabled = Serialization::ReadBool(aReader);
     SyncPlayerCalendar = Serialization::ReadBool(aReader);
     AutoPartyJoin = Serialization::ReadBool(aReader);

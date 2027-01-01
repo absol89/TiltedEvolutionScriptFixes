@@ -1,5 +1,6 @@
 #include <Services/ObjectService.h>
 #include <Systems/ObjectSystem.h>
+#include <Services/InventoryService.h>
 
 #include <World.h>
 #include <Events/DisconnectedEvent.h>
@@ -308,6 +309,12 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     const bool cIsLocalPlayer = pActivator == PlayerCharacter::Get();
     if (cIsLocalPlayer)
         CancelPendingActivation(pObject->formID);
+    auto& inventoryService = m_world.ctx().at<InventoryService>();
+    auto* pActor = Cast<Actor>(acEvent.pObject);
+    const bool cIsPersonalCorpse = m_transport.IsConnected() && inventoryService.IsPersonalCorpse(pActor);
+    // Remember what the others see before the player takes anything
+    if (cIsPersonalCorpse)
+        inventoryService.OpenCorpse(pActor);
 
     if (acEvent.ActivateFlag)
     {
@@ -317,7 +324,7 @@ void ObjectService::OnActivate(const ActivateEvent& acEvent) noexcept
     if (!m_transport.IsConnected())
         return;
 
-    if (IsPersonalContainer(pObject))
+    if (IsPersonalContainer(pObject) || cIsPersonalCorpse)
         return;
 
     if (Lock* pLock = pObject->GetLock())
@@ -469,7 +476,7 @@ void ObjectService::OnActivateNotify(const NotifyActivate& acMessage) noexcept
         return;
     }
 
-    if (IsPersonalContainer(pObject))
+    if (IsPersonalContainer(pObject) || m_world.ctx().at<InventoryService>().IsPersonalCorpse(Cast<Actor>(pObject)))
         return;
 
     if (pObject->baseForm->formType == FormType::Door)

@@ -15,6 +15,7 @@ struct ServerSettings
     bool PvpEnabled{};
     bool SyncPlayerHomes{};
     bool PersonalContainerLoot{};
+    bool PersonalCorpseLoot{};
     bool DeathSystemEnabled{};
     bool SyncPlayerCalendar{};
     bool AutoPartyJoin{};
