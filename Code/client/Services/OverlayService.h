@@ -1,6 +1,7 @@
 #pragma once
 
 #include <include/internal/cef_ptr.h>
+#include <Messages/PickpocketRequest.h>
 
 namespace TiltedPhoques
 {
@@ -53,6 +54,7 @@ struct OverlayService
 
     void Initialize() noexcept;
 
+    void SelectPickpocket(const PickpocketRequest& acRequest) noexcept;
     void SetActive(bool aActive) noexcept;
     [[nodiscard]] bool GetActive() const noexcept;
 
@@ -110,6 +112,7 @@ private:
     World& m_world;
     TransportService& m_transport;
 
+    PickpocketRequest m_pendingPickpocket{};
     bool m_active = false;
     bool m_inGame = false;
 

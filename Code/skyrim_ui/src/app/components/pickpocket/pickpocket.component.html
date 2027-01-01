@@ -4,10 +4,10 @@
       <h2 id="pocket-title">Pickpocket</h2>
       <button (click)="close()">Cancel</button>
     </header>
-    <p>Stay close behind the player. Choose one item to steal.</p>
+    <p>Stay close behind the player. Skyrim rolls your Pickpocket chance when you choose an item.</p>
     <div class="items">
       <button *ngFor="let item of choices" (click)="take(item.slot)">
-        <span>{{ item.name }}</span><strong>Steal 1</strong>
+        <span>{{ item.name }}</span><strong>Try to steal 1</strong>
       </button>
     </div>
     <footer>After a successful theft, wait 30 seconds before trying again.</footer>

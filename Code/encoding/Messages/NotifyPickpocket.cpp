@@ -4,6 +4,7 @@ void NotifyPickpocket::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) cons
 {
     Serialization::WriteVarInt(aWriter, TargetPlayerId);
     aWriter.WriteBits(Ticket, 32);
+    aWriter.WriteBits(RollTicket, 32);
     const size_t cCount = std::min(Items.size(), kMaxItems);
     aWriter.WriteBits(cCount, 6);
     for (size_t i = 0; i < cCount; ++i)
@@ -16,6 +17,8 @@ void NotifyPickpocket::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) no
     uint64_t value{};
     aReader.ReadBits(value, 32);
     Ticket = static_cast<uint32_t>(value);
+    aReader.ReadBits(value, 32);
+    RollTicket = static_cast<uint32_t>(value);
     aReader.ReadBits(value, 6);
     Items.clear();
     if (value > kMaxItems)

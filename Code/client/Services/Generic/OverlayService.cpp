@@ -430,6 +430,7 @@ void OverlayService::OnConnectedEvent(const ConnectedEvent& acEvent) noexcept
 
 void OverlayService::OnDisconnectedEvent(const DisconnectedEvent&) noexcept
 {
+    m_pendingPickpocket = {};
     m_pOverlay->ExecuteAsync("disconnect");
 }
 
@@ -1000,11 +1001,48 @@ void OverlayService::PushLocalSpellsToUI() noexcept
     m_pOverlay->ExecuteAsync("setLocalSpells", pArgs);
 }
 
+void OverlayService::SelectPickpocket(const PickpocketRequest& acRequest) noexcept
+{
+    m_pendingPickpocket = acRequest;
+    m_transport.Send(acRequest);
+}
+
 void OverlayService::OnNotifyPickpocket(const NotifyPickpocket& acMessage) noexcept
 {
-    const auto* pPlayer = PlayerCharacter::Get();
-    if (!m_pOverlay || !m_inGame || m_active || !pPlayer || !pPlayer->actorState.IsSneaking() ||
+    auto* pPlayer = PlayerCharacter::Get();
+    if (!m_pOverlay || !m_inGame || !pPlayer || !pPlayer->actorState.IsSneaking() ||
         !m_world.GetServerSettings().PlayerPickpocketing || !acMessage.Ticket)
+        return;
+
+    if (acMessage.RollTicket)
+    {
+        if (m_pendingPickpocket.Ticket != acMessage.Ticket || m_pendingPickpocket.TargetPlayerId != acMessage.TargetPlayerId ||
+            acMessage.Items.size() != 1)
+            return;
+
+        // Consume before calling the engine so a duplicate reply cannot award XP twice.
+        auto result = m_pendingPickpocket;
+        m_pendingPickpocket = {};
+        result.RollTicket = acMessage.RollTicket;
+        const uint32_t cId = m_world.GetModSystem().GetGameId(acMessage.Items.front());
+        if (!cId)
+            return;
+
+        auto view = m_world.view<PlayerComponent, FormIdComponent, RemoteComponent>();
+        for (auto entity : view)
+        {
+            if (view.get<PlayerComponent>(entity).Id != acMessage.TargetPlayerId)
+                continue;
+            auto* pTarget = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+            if (pPlayer->TryPickpocket(pTarget, TESForm::GetById(cId)))
+                m_transport.Send(result);
+            return;
+        }
+        return;
+    }
+
+    m_pendingPickpocket = {};
+    if (m_active)
         return;
 
     std::ostringstream choices;

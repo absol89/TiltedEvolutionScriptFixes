@@ -14,5 +14,6 @@ struct NotifyPickpocket final : ServerMessage
 
     uint32_t TargetPlayerId{};
     uint32_t Ticket{};
+    uint32_t RollTicket{}; // Nonzero for the native attempt and its successful reply.
     TiltedPhoques::Vector<GameId> Items{};
 };

@@ -11,6 +11,8 @@ struct PickpocketComponent
     uint32_t TargetEpoch{};
     uint32_t SenderEpoch{};
     uint32_t Ticket{};
+    uint32_t RollTicket{};
+    uint8_t SelectedSlot{};
     uint64_t ExpiresAt{};
     uint64_t NextAttempt{};
     Vector<GameId> Choices{};

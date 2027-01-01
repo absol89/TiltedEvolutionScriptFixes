@@ -2253,6 +2253,13 @@ ActorData CharacterService::BuildActorData(Actor* apActor) const noexcept
 {
     ActorData actorData{};
     actorData.InitialActorValues = apActor->GetEssentialActorValues();
+    // Later actor-value updates only send changes. Seed the target skill for the first native roll.
+    if (apActor == PlayerCharacter::Get() && m_world.GetServerSettings().PlayerPickpocketing)
+    {
+        constexpr int cSkill = ActorValueInfo::kPickpocket;
+        actorData.InitialActorValues.ActorValuesList[cSkill] = apActor->GetActorValue(cSkill);
+        actorData.InitialActorValues.ActorMaxValuesList[cSkill] = apActor->GetActorPermanentValue(cSkill);
+    }
     const auto* pShared = m_world.ctx().at<InventoryService>().SharedLoot(apActor);
     actorData.InitialInventory = pShared ? *pShared : apActor->GetActorInventory();
     actorData.IsDead = apActor->IsDead();

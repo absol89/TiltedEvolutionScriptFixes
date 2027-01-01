@@ -201,7 +201,7 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
                 auto* pPlayer = PlayerCharacter::Get();
                 auto& world = World::Get();
                 if (pPlayer && pPlayer->actorState.IsSneaking() && world.GetServerSettings().PlayerPickpocketing && world.GetTransport().IsConnected())
-                    world.GetTransport().Send(request);
+                    world.GetOverlayService().SelectPickpocket(request);
             });
         }
         else if (eventName == "tradeAction")

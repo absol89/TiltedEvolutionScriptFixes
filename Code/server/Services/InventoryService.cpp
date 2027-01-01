@@ -83,10 +83,13 @@ void InventoryService::OnPickpocket(const PacketEvent<PickpocketRequest>& acMess
     auto& state = m_world.get_or_emplace<PickpocketComponent>(*sender);
     const uint64_t cNow = GameServer::Get()->GetTick();
     const bool cInspect = request.Ticket == 0;
+    if (cInspect && request.RollTicket)
+        return;
     if (!cInspect)
     {
         if (state.Ticket != request.Ticket || state.Target != *target || state.SenderEpoch != senderOwner.OwnershipEpoch ||
-            state.TargetEpoch != targetOwner.OwnershipEpoch || request.Slot >= state.Choices.size())
+            state.TargetEpoch != targetOwner.OwnershipEpoch || request.Slot >= state.Choices.size() ||
+            request.RollTicket != state.RollTicket || (state.RollTicket && request.Slot != state.SelectedSlot))
             return;
         state.Ticket = 0; // Consume before validation so a denied attempt cannot be replayed.
     }
@@ -119,9 +122,15 @@ void InventoryService::OnPickpocket(const PacketEvent<PickpocketRequest>& acMess
 
     auto& source = view.get<InventoryComponent>(*target).Content;
     auto& destination = view.get<InventoryComponent>(*sender).Content;
+    auto nextTicket = [this]() {
+        // CEF passes the picker ticket as a signed JavaScript integer.
+        m_nextTicket = m_nextTicket >= INT32_MAX ? 1 : m_nextTicket + 1;
+        return m_nextTicket;
+    };
     if (cInspect)
     {
         state.Ticket = 0;
+        state.RollTicket = 0;
         state.Choices.clear();
         for (const auto& entry : source.Entries)
         {
@@ -137,9 +146,7 @@ void InventoryService::OnPickpocket(const PacketEvent<PickpocketRequest>& acMess
             return;
         }
 
-        // CEF passes the ticket as a signed JavaScript integer.
-        m_nextTicket = m_nextTicket >= INT32_MAX ? 1 : m_nextTicket + 1;
-        state.Ticket = m_nextTicket;
+        state.Ticket = nextTicket();
         state.Target = *target;
         state.TargetEpoch = targetOwner.OwnershipEpoch;
         state.SenderEpoch = senderOwner.OwnershipEpoch;
@@ -173,6 +180,22 @@ void InventoryService::OnPickpocket(const PacketEvent<PickpocketRequest>& acMess
     for (const auto& entry : destination.Entries)
         if (entry.CanBeMerged(*pStack) && (entry.Count < 0 || entry.Count == INT32_MAX))
             return;
+
+    if (!request.RollTicket)
+    {
+        // Authorize one native attempt. Only a successful roll returns this ticket.
+        state.Ticket = request.Ticket;
+        state.RollTicket = nextTicket();
+        state.SelectedSlot = request.Slot;
+        state.ExpiresAt = cNow + 3000;
+        NotifyPickpocket attempt{};
+        attempt.TargetPlayerId = request.TargetPlayerId;
+        attempt.Ticket = state.Ticket;
+        attempt.RollTicket = state.RollTicket;
+        attempt.Items.push_back(cId);
+        pSender->Send(attempt);
+        return;
+    }
 
     // Both changes are derived from the same authoritative stack. No native transfer occurred on the sender.
     NotifyInventoryChanges debit{};

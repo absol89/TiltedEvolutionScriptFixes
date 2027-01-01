@@ -1336,11 +1336,12 @@ TEST_CASE("Pickpocket selections refer to server slots", "[encoding.pickpocket]"
     Buffer::Writer writer(&buffer);
     Buffer::Reader reader(&buffer);
 
-    SECTION("Inspect and select")
+    SECTION("Selection and successful roll")
     {
         PickpocketRequest request;
         request.TargetPlayerId = 42;
         request.Ticket = 0x7FFFFFFF;
+        request.RollTicket = GENERATE(0u, 123456u);
         request.Slot = 31;
         request.Serialize(writer);
         auto result = ClientMessageFactory{}.Extract(reader);
@@ -1349,7 +1350,24 @@ TEST_CASE("Pickpocket selections refer to server slots", "[encoding.pickpocket]"
         auto decoded = CastUnique<PickpocketRequest>(std::move(result));
         REQUIRE(decoded->TargetPlayerId == 42);
         REQUIRE(decoded->Ticket == request.Ticket);
+        REQUIRE(decoded->RollTicket == request.RollTicket);
         REQUIRE(decoded->Slot == 31);
+    }
+
+    SECTION("Native attempt")
+    {
+        NotifyPickpocket attempt;
+        attempt.TargetPlayerId = 42;
+        attempt.Ticket = 17;
+        attempt.RollTicket = 18;
+        attempt.Items.emplace_back(3, 100);
+        attempt.Serialize(writer);
+        auto result = ServerMessageFactory{}.Extract(reader);
+        REQUIRE(result);
+        auto decoded = CastUnique<NotifyPickpocket>(std::move(result));
+        REQUIRE(decoded->Ticket == attempt.Ticket);
+        REQUIRE(decoded->RollTicket == attempt.RollTicket);
+        REQUIRE(decoded->Items == attempt.Items);
     }
 
     SECTION("Bounded list")

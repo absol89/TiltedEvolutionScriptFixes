@@ -1,4 +1,5 @@
 #include <PlayerCharacter.h>
+#include <ExtraData/ExtraContainerChanges.h>
 #include <Forms/AlchemyItem.h>
 #include <Games/ActorExtension.h>
 
@@ -71,6 +72,30 @@ void PlayerCharacter::SetDifficulty(const int32_t aDifficulty, bool aForceUpdate
 
     int32_t* difficultySetting = Settings::GetDifficulty();
     *difficultySetting = difficulty = aDifficulty;
+}
+
+bool PlayerCharacter::TryPickpocket(Actor* apTarget, TESForm* apItem) noexcept
+{
+    // ContainerMenu calls this check before moving the item. It handles perks, detection,
+    // the roll and skill XP. Reject states where the engine would skip the roll entirely.
+    TP_THIS_FUNCTION(TBypassPickpocket, bool, Actor);
+    POINTER_SKYRIMSE(TBypassPickpocket, s_bypass, 37484);
+    if (!apTarget || apTarget == this || apTarget->formType != Actor::Type || !apTarget->GetNiNode() ||
+        !apTarget->GetExtension() || !apTarget->GetExtension()->IsRemotePlayer() ||
+        apTarget->IsDead() || apTarget->actorState.IsBleedingOut() || TiltedPhoques::ThisCall(s_bypass.Get(), apTarget) ||
+        IsDead() || actorState.IsBleedingOut() || !actorState.IsSneaking() || !apItem || !Cast<TESBoundObject>(apItem))
+        return false;
+
+    // The server only offers plain stacks. No instance data or local inventory mutation.
+    static_assert(offsetof(ExtraContainerChanges::Entry, form) == 0);
+    static_assert(offsetof(ExtraContainerChanges::Entry, dataList) == 8);
+    ExtraContainerChanges::Entry entry{};
+    entry.form = apItem;
+    entry.count = 1;
+
+    TP_THIS_FUNCTION(TAttempt, bool, PlayerCharacter, TESObjectREFR*, ExtraContainerChanges::Entry*, int32_t, bool);
+    POINTER_SKYRIMSE(TAttempt, s_attempt, 40654);
+    return TiltedPhoques::ThisCall(s_attempt.Get(), this, static_cast<TESObjectREFR*>(apTarget), &entry, 1, true);
 }
 
 void PlayerCharacter::AddSkillExperience(int32_t aSkill, float aExperience) noexcept
